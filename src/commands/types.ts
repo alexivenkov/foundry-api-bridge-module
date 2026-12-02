@@ -75,6 +75,15 @@ export type CommandType =
   | 'pf1/apply-damage'
   | 'pf1/set-condition'
   | 'pf1/get-actor-summary'
+  | 'daggerheart/roll-trait'
+  | 'daggerheart/roll-reaction'
+  | 'daggerheart/use-action'
+  | 'daggerheart/apply-damage'
+  | 'daggerheart/modify-resources'
+  | 'daggerheart/fear'
+  | 'daggerheart/set-condition'
+  | 'daggerheart/spotlight'
+  | 'daggerheart/get-actor-summary'
   | 'get-world-info'
   | 'get-actors'
   | 'filter-actors'
@@ -1634,6 +1643,228 @@ export interface Pf1ActorSummary {
   spells: { id: string; name: string; level: number | null; spellbook: string; prepared: number | null; preparedMax: number | null }[];
   usableItems: { id: string; name: string; type: string; actions: { id: string; name: string }[] }[];
   activeBuffs: { id: string; name: string; level: number | null }[];
+}
+
+// Daggerheart (daggerheart/*, Foundryborne system) — trait and reaction
+// rolls, action use, damage through the thresholds, resources, Fear,
+// conditions, the spotlight and the sheet summary. Every actor-bound command
+// addresses a world actor by `actorId` or one token's actor by `tokenId`
+// (+ optional `sceneId`). Hit points, stress and armor are counted in marked
+// slots, the way the system stores them: 0 is unharmed.
+
+export type DaggerheartTraitKeyWire = 'agility' | 'strength' | 'finesse' | 'instinct' | 'presence' | 'knowledge';
+export type DaggerheartAdvantageWire = 'advantage' | 'disadvantage';
+export type DaggerheartDamageTypeWire = 'physical' | 'magical';
+export type DaggerheartSeverityWire = 'none' | 'minor' | 'major' | 'severe' | 'massive';
+export type DaggerheartDualityResultWire = 'hope' | 'fear' | 'critical';
+
+export interface DaggerheartActorTargetParams {
+  actorId?: string;
+  tokenId?: string;
+  sceneId?: string;
+}
+
+export interface DaggerheartRollOptionsParams extends DaggerheartActorTargetParams {
+  /** The number the roll must meet; adds `isSuccess` to the result. */
+  difficulty?: number;
+  /** Characters add or subtract a d6; adversaries roll two d20 and keep one. */
+  advantage?: DaggerheartAdvantageWire;
+  /** Default true: the world's Hope/Fear automation applies. false rolls without touching resources. */
+  applyResources?: boolean;
+  /** Post the system's roll card to chat (default false). */
+  showInChat?: boolean;
+}
+
+export interface DaggerheartRollTraitParams extends DaggerheartRollOptionsParams {
+  trait: DaggerheartTraitKeyWire;
+  /** Experience ids or names of the character; their Hope cost is not charged. */
+  experiences?: string[];
+}
+
+export interface DaggerheartRollReactionParams extends DaggerheartRollOptionsParams {
+  /** Required for a character, omitted for an adversary (a flat d20). */
+  trait?: DaggerheartTraitKeyWire;
+  experiences?: string[];
+}
+
+export interface DaggerheartDieResult {
+  faces: number;
+  value: number;
+}
+
+export interface DaggerheartRollResult {
+  /** `duality`: Hope and Fear d12s (characters). `d20`: adversaries. */
+  kind: 'duality' | 'd20';
+  total: number;
+  formula: string;
+  isCritical: boolean;
+  hope?: DaggerheartDieResult;
+  fear?: DaggerheartDieResult;
+  /** Duality only: rolled with Hope, with Fear, or a critical success (equal dice). */
+  result?: DaggerheartDualityResultWire;
+  /** Duality only: the d6 added (advantage) or subtracted (disadvantage). */
+  advantageDie?: DaggerheartDieResult;
+  /** d20 only: the kept die. */
+  d20?: number;
+  advantage?: DaggerheartAdvantageWire;
+  modifiers: { label: string; value: number }[];
+  difficulty?: number;
+  /** Only with a difficulty or targets. */
+  isSuccess?: boolean;
+  messageId?: string;
+}
+
+export interface DaggerheartCheckResult extends DaggerheartRollResult {
+  actorId: string;
+  tokenId?: string;
+  actionType: 'action' | 'reaction';
+  trait?: DaggerheartTraitKeyWire;
+  experiences: { id: string; name: string; value: number }[];
+}
+
+export interface DaggerheartUseActionParams extends DaggerheartActorTargetParams {
+  /** Item id or name. Either this or `attack: true`. */
+  item?: string;
+  /** Action id or name; required when the item offers several. */
+  action?: string;
+  /** Use the actor's own attack (an adversary's attack, a character's unarmed strike). */
+  attack?: boolean;
+  advantage?: DaggerheartAdvantageWire;
+  /** Roll the action's damage even when the world's damage automation is off. */
+  rollDamage?: boolean;
+  applyResources?: boolean;
+  showInChat?: boolean;
+}
+
+export interface DaggerheartUseActionResult {
+  actorId: string;
+  tokenId?: string;
+  item?: { id: string; name: string; type: string };
+  action: { id: string; name: string; type: string };
+  roll?: DaggerheartRollResult;
+  /** The GM's targets at the moment of use (`set-token-target`). */
+  targets: { tokenId: string; name: string; difficulty?: number; hit: boolean }[];
+  /** Rolled, not applied. */
+  damage?: { total: number; formula: string; types: string[] };
+  messageId?: string;
+}
+
+export interface DaggerheartResourceStateWire {
+  hitPoints?: { value: number; max: number };
+  stress?: { value: number; max: number };
+  hope?: { value: number; max: number };
+  armor?: { value: number; max: number };
+}
+
+export interface DaggerheartApplyDamageParams extends DaggerheartActorTargetParams {
+  /** Raw damage; resistance, immunity and thresholds are the system's. */
+  damage: number;
+  types?: DaggerheartDamageTypeWire[];
+  /** Characters: armor slots to mark, each lowering the severity one step. */
+  armorSlots?: number;
+  /** Characters: open the system's reduction dialog for the owner instead (waits up to 30 s). */
+  askPlayer?: boolean;
+}
+
+export interface DaggerheartApplyDamageResult {
+  actorId: string;
+  tokenId?: string;
+  applied: boolean;
+  damage: number;
+  reducedDamage: number;
+  /** The threshold reached before armor. */
+  severity: DaggerheartSeverityWire;
+  hitPointsMarked: number;
+  stressMarked: number;
+  armorSlotsMarked: number;
+  before: DaggerheartResourceStateWire;
+  after: DaggerheartResourceStateWire;
+}
+
+/** Signed changes: +1 marks a hit point, stress or armor slot and -1 clears one; +1 hope gains a Hope. */
+export interface DaggerheartModifyResourcesParams extends DaggerheartActorTargetParams {
+  hitPoints?: number;
+  stress?: number;
+  hope?: number;
+  armor?: number;
+}
+
+export interface DaggerheartModifyResourcesResult {
+  actorId: string;
+  tokenId?: string;
+  before: DaggerheartResourceStateWire;
+  after: DaggerheartResourceStateWire;
+}
+
+export interface DaggerheartFearParams {
+  action: 'get' | 'add' | 'spend' | 'set';
+  /** Required for add, spend and set. */
+  amount?: number;
+}
+
+export interface DaggerheartFearResult {
+  before: number;
+  value: number;
+  max: number;
+}
+
+export interface DaggerheartSetConditionParams extends DaggerheartActorTargetParams {
+  /** A status id: `vulnerable`, `hidden`, `restrained`, or a defeated state; case-insensitive. */
+  condition: string;
+  active: boolean;
+}
+
+export interface DaggerheartSetConditionResult {
+  actorId: string;
+  tokenId?: string;
+  condition: string;
+  active: boolean;
+  changed: boolean;
+  conditions: string[];
+}
+
+/** Exactly one of the three references, or `clear: true`. Works on the combat open in the tracker. */
+export interface DaggerheartSpotlightParams {
+  combatantId?: string;
+  tokenId?: string;
+  actorId?: string;
+  clear?: boolean;
+}
+
+export interface DaggerheartSpotlightResult {
+  combatId: string;
+  spotlight: { combatantId: string; name: string; tokenId?: string; actorId?: string; actionTokens?: number } | null;
+  changed: boolean;
+}
+
+export type DaggerheartGetActorSummaryParams = DaggerheartActorTargetParams;
+
+export interface DaggerheartActorSummary {
+  actorId: string;
+  tokenId?: string;
+  name: string;
+  type: string;
+  level: number | null;
+  tier: number | null;
+  traits: Partial<Record<DaggerheartTraitKeyWire, number>>;
+  evasion: number | null;
+  proficiency: number | null;
+  /** Adversaries. */
+  difficulty: number | null;
+  adversaryType: string | null;
+  damageThresholds: { major: number | null; severe: number | null } | null;
+  resources: DaggerheartResourceStateWire;
+  experiences: { id: string; name: string; value: number }[];
+  conditions: string[];
+  attack: { id: string; name: string; type: string } | null;
+  items: {
+    id: string;
+    name: string;
+    type: string;
+    equipped?: boolean;
+    inVault?: boolean;
+    actions: { id: string; name: string; type: string }[];
+  }[];
 }
 
 // Hit points (dnd5e): damage and healing through Actor5e#applyDamage
@@ -9003,6 +9234,15 @@ export interface CommandParamsMap {
   'pf1/apply-damage': Pf1ApplyDamageParams;
   'pf1/set-condition': Pf1SetConditionParams;
   'pf1/get-actor-summary': Pf1GetActorSummaryParams;
+  'daggerheart/roll-trait': DaggerheartRollTraitParams;
+  'daggerheart/roll-reaction': DaggerheartRollReactionParams;
+  'daggerheart/use-action': DaggerheartUseActionParams;
+  'daggerheart/apply-damage': DaggerheartApplyDamageParams;
+  'daggerheart/modify-resources': DaggerheartModifyResourcesParams;
+  'daggerheart/fear': DaggerheartFearParams;
+  'daggerheart/set-condition': DaggerheartSetConditionParams;
+  'daggerheart/spotlight': DaggerheartSpotlightParams;
+  'daggerheart/get-actor-summary': DaggerheartGetActorSummaryParams;
   'get-world-info': GetWorldInfoParams;
   'get-actors': Record<string, never>;
   'filter-actors': FilterActorsParams;
@@ -9369,6 +9609,15 @@ export interface CommandResultMap {
   'pf1/apply-damage': Pf1ApplyDamageResult;
   'pf1/set-condition': Pf1SetConditionResult;
   'pf1/get-actor-summary': Pf1ActorSummary;
+  'daggerheart/roll-trait': DaggerheartCheckResult;
+  'daggerheart/roll-reaction': DaggerheartCheckResult;
+  'daggerheart/use-action': DaggerheartUseActionResult;
+  'daggerheart/apply-damage': DaggerheartApplyDamageResult;
+  'daggerheart/modify-resources': DaggerheartModifyResourcesResult;
+  'daggerheart/fear': DaggerheartFearResult;
+  'daggerheart/set-condition': DaggerheartSetConditionResult;
+  'daggerheart/spotlight': DaggerheartSpotlightResult;
+  'daggerheart/get-actor-summary': DaggerheartActorSummary;
   'get-world-info': WorldInfoResult;
   'get-actors': ActorSummary[];
   'filter-actors': FilterActorsResult;

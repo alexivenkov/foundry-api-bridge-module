@@ -3,9 +3,12 @@
  * them run a macro. Verified against the installed DAE 14.0.19, Midi-QOL 14.0.16 (its TypeScript sources from
  * `midi-qol.js.map`) and dnd5e 6.0.6; Item Macro (`itemacro`) is not installed, so its whole flag scope counts.
  * Re-verify after a module update: these are internal data layouts, not public API.
+ *
+ * The Daggerheart game system (Foundryborne `daggerheart` 2.13.4, read from its sources) is catalogued the same way:
+ * it stores JavaScript and macro references in its own action data and runs them without any module.
  */
 
-export type AutomationModule = 'DAE' | 'Midi-QOL' | 'Item Macro';
+export type AutomationModule = 'DAE' | 'Midi-QOL' | 'Item Macro' | 'Daggerheart';
 
 /** What the stored data makes the module do. */
 export type CarrierPayload = 'a macro' | 'JavaScript';
@@ -125,3 +128,18 @@ export const INERT_CONDITION_TEXT = /^\s*(?:true|false|[-+]?\d+(?:\.\d+)?)?\s*$/
 /** Without parentheses, quotes, backticks or operators nothing can be called or assigned. */
 export const INERT_REFERENCE_TEXT = /^[A-Za-z0-9_.\-\s]*$/;
 export const INERT_MODIFIER_TEXT = /^[A-Za-z0-9<>=\s]*$/;
+
+/**
+ * Where Daggerheart keeps its actions under `system`: the action collection of an item (`system.actions.<id>`) and
+ * the single attack action of a weapon, adversary, character or companion (`system.attack`).
+ */
+export const DAGGERHEART_ACTION_COLLECTION_KEY = 'actions';
+export const DAGGERHEART_ATTACK_KEY = 'attack';
+/**
+ * `triggers[].command` of an action is a `JavaScriptField`: the system compiles it with `AsyncFunction` when the item
+ * is registered and calls it on duality rolls, Fear rolls and damage (`module/data/registeredTriggers.mjs`).
+ */
+export const DAGGERHEART_TRIGGER_LIST_KEY = 'triggers';
+export const DAGGERHEART_TRIGGER_COMMAND_KEY = 'command';
+/** The Macro uuid of a macro action, executed when the action is used (`fields/action/macroField.mjs`). */
+export const DAGGERHEART_ACTION_MACRO_KEY = 'macro';

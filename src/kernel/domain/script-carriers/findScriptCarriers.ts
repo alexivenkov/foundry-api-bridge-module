@@ -9,6 +9,11 @@ import {
   DAE_ON_UPDATE_KEYS,
   DAE_RUN_ITEM_MACRO_CHANGE,
   DAE_SCOPE,
+  DAGGERHEART_ACTION_COLLECTION_KEY,
+  DAGGERHEART_ACTION_MACRO_KEY,
+  DAGGERHEART_ATTACK_KEY,
+  DAGGERHEART_TRIGGER_COMMAND_KEY,
+  DAGGERHEART_TRIGGER_LIST_KEY,
   DND5E_CHARACTER_FLAGS,
   DND5E_DAMAGE_BONUS_MACRO_KEY,
   DND5E_MIDI_CONDITION_FLAGS,
@@ -42,7 +47,10 @@ import {
 } from './automationCatalogue';
 import { splitOverTimeSpec } from './overTimeSpec';
 
-/** Stored data that DAE, Midi-QOL or Item Macro will later run as JavaScript, or that makes them run a macro. */
+/**
+ * Stored data that DAE, Midi-QOL, Item Macro or the Daggerheart system will later run as JavaScript, or that makes
+ * them run a macro.
+ */
 export interface ScriptCarrier {
   /** Where the caller put it, e.g. `flags.midi-qol.onUseMacroName` or `changes.0 (macro.execute)`. */
   readonly path: string;
@@ -86,6 +94,8 @@ const DAE_SCRIPT: Verdict = { module: 'DAE', runs: 'JavaScript' };
 const MIDI_MACRO: Verdict = { module: 'Midi-QOL', runs: 'a macro' };
 const MIDI_SCRIPT: Verdict = { module: 'Midi-QOL', runs: 'JavaScript' };
 const ITEM_MACRO: Verdict = { module: 'Item Macro', runs: 'a macro' };
+const DAGGERHEART_MACRO: Verdict = { module: 'Daggerheart', runs: 'a macro' };
+const DAGGERHEART_SCRIPT: Verdict = { module: 'Daggerheart', runs: 'JavaScript' };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -240,6 +250,29 @@ function activityVerdict(rest: readonly string[], value: unknown): Verdict | nul
     : null;
 }
 
+/**
+ * `rest` is the path below `system`. A trigger command counts anywhere inside an action (`actions.<id>.triggers.<n>
+ * .command`, `attack.triggers.<n>.command`, and whatever an action nests); a macro reference only as the action's own
+ * `macro` field.
+ */
+function daggerheartVerdict(rest: readonly string[], value: unknown): Verdict | null {
+  if (!holdsSomething(value)) {
+    return null;
+  }
+  const last = rest.length - 1;
+  if (rest[last] === DAGGERHEART_TRIGGER_COMMAND_KEY && rest[last - 2] === DAGGERHEART_TRIGGER_LIST_KEY) {
+    const owner = rest.slice(0, last - 2);
+    const insideAction = owner.includes(DAGGERHEART_ACTION_COLLECTION_KEY) || owner.includes(DAGGERHEART_ATTACK_KEY);
+    return insideAction ? DAGGERHEART_SCRIPT : null;
+  }
+  if (rest[last] === DAGGERHEART_ACTION_MACRO_KEY) {
+    const ofCollectedAction = rest.length === 3 && rest[0] === DAGGERHEART_ACTION_COLLECTION_KEY;
+    const ofAttack = rest.length === 2 && rest[0] === DAGGERHEART_ATTACK_KEY;
+    return ofCollectedAction || ofAttack ? DAGGERHEART_MACRO : null;
+  }
+  return null;
+}
+
 function leafVerdict(path: readonly string[], value: unknown, origin: Origin): Verdict | null {
   if (typeof value === 'string' && value.includes(DAE_EVAL_MARKER)) {
     return DAE_SCRIPT;
@@ -249,6 +282,9 @@ function leafVerdict(path: readonly string[], value: unknown, origin: Origin): V
   }
   if (path[0] === 'system' && path[1] === 'activities' && path.length > 3) {
     return activityVerdict(path.slice(3), value);
+  }
+  if (path[0] === 'system') {
+    return daggerheartVerdict(path.slice(1), value);
   }
   return null;
 }

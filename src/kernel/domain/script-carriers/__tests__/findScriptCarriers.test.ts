@@ -355,3 +355,75 @@ describe('introducedScriptCarriers', () => {
     expect(introducedScriptCarriers(same, stored)).toEqual([]);
   });
 });
+
+describe('findScriptCarriers — Daggerheart actions', () => {
+  const trigger = { trigger: 'dualityRoll', triggeringActorType: 'any', command: 'await game.togglePause(true);' };
+
+  function found(documentType: string, data: unknown): string[] {
+    return findScriptCarriers(documentType, data).map(carrier => `${carrier.path}: ${describeCarrier(carrier)}`);
+  }
+
+  it('finds a trigger command in an item action, nested or dotted', () => {
+    expect(found('Item', { system: { actions: { abc: { name: 'Rally', triggers: [trigger] } } } })).toEqual([
+      'system.actions.abc.triggers.0.command: Daggerheart runs JavaScript'
+    ]);
+    expect(found('Item', { 'system.actions.abc.triggers': [trigger] })).toEqual([
+      'system.actions.abc.triggers.0.command: Daggerheart runs JavaScript'
+    ]);
+    expect(found('Item', { 'system.actions.abc.triggers.1.command': 'x()' })).toEqual([
+      'system.actions.abc.triggers.1.command: Daggerheart runs JavaScript'
+    ]);
+  });
+
+  it('finds a trigger command on a weapon or actor attack', () => {
+    expect(found('Item', { system: { attack: { triggers: [trigger] } } })).toEqual([
+      'system.attack.triggers.0.command: Daggerheart runs JavaScript'
+    ]);
+    expect(found('Actor', { 'system.attack.triggers': [trigger] })).toEqual([
+      'system.attack.triggers.0.command: Daggerheart runs JavaScript'
+    ]);
+  });
+
+  it('finds a macro action', () => {
+    expect(found('Item', { system: { actions: { abc: { type: 'macro', macro: 'Macro.q1w2e3' } } } })).toEqual([
+      'system.actions.abc.macro: Daggerheart runs a macro'
+    ]);
+    expect(found('Item', { 'system.attack.macro': 'q1w2e3' })).toEqual(['system.attack.macro: Daggerheart runs a macro']);
+  });
+
+  it('finds them in the items of an actor and of a token', () => {
+    const item = { name: 'Horn', type: 'feature', system: { actions: { abc: { triggers: [trigger] } } } };
+    expect(found('Actor', { name: 'Bard', items: [item] })).toEqual([
+      'items.0.system.actions.abc.triggers.0.command: Daggerheart runs JavaScript'
+    ]);
+    expect(found('Scene', { tokens: [{ delta: { items: [item] } }] })).toEqual([
+      'tokens.0.delta.items.0.system.actions.abc.triggers.0.command: Daggerheart runs JavaScript'
+    ]);
+  });
+
+  it('finds an effect change that writes one', () => {
+    expect(change('system.attack.triggers.0.command', 'x()')).toBe('Daggerheart runs JavaScript');
+  });
+
+  it('ignores empty values and the same names elsewhere', () => {
+    const inert = { trigger: 'dualityRoll', triggeringActorType: 'any', command: '' };
+    expect(found('Item', { system: { actions: { abc: { name: 'Strike', triggers: [inert], macro: null } } } })).toEqual([]);
+    expect(found('Item', { system: { actions: { abc: { triggers: [] } } } })).toEqual([]);
+    expect(found('Item', { system: { triggers: [{ command: 'x()' }] } })).toEqual([]);
+    expect(found('Item', { system: { macro: 'Macro.q1w2e3', description: { macro: 'x' } } })).toEqual([]);
+    expect(found('Item', { system: { actions: { abc: { command: 'x()', roll: { macro: 'x' } } } } })).toEqual([]);
+    expect(found('Item', { system: { actions: { value: 2 }, attack: { bonus: '1d4' } } })).toEqual([]);
+  });
+
+  it('lets a stored trigger stay while the rest of the action is edited', () => {
+    const stored = findScriptCarriers('Item', { system: { actions: { abc: { name: 'Rally', triggers: [trigger] } } } });
+    const sameWrite = findScriptCarriers('Item', {
+      'system.actions.abc': { name: 'Rally!', triggers: [trigger] }
+    });
+    expect(introducedScriptCarriers(sameWrite, stored)).toEqual([]);
+    const changed = findScriptCarriers('Item', {
+      'system.actions.abc.triggers': [{ ...trigger, command: 'somethingElse()' }]
+    });
+    expect(paths(introducedScriptCarriers(changed, stored))).toEqual(['system.actions.abc.triggers.0.command']);
+  });
+});

@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 // the same rule of an earlier block, so each block carries the full list for
 // the files it matches: the context's own limits plus the layer's.
 
-const GAME_SYSTEMS = ['dnd5e', 'pf2e', 'swade', 'coc7'];
+const GAME_SYSTEMS = ['dnd5e', 'pf2e', 'swade', 'coc7', 'pf1', 'daggerheart'];
 
 const CONTEXTS = [
   { root: 'src/kernel', foreign: ['@/commands', '@/systems', '@/core', '@/compendiums', '@/filtering'] },

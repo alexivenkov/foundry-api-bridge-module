@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [8.21.0] - 2026-12-02
+
+### Added
+
+- **Daggerheart (`daggerheart/*`, the Foundryborne system)**, written against the daggerheart 2.13.4 sources for Foundry 14 and not yet verified in a live world: `daggerheart/roll-trait` (a character's duality roll: Hope and Fear dice, `result` hope / fear / critical, difficulty, advantage and disadvantage, experiences), `daggerheart/roll-reaction` (a character's trait or an adversary's d20), `daggerheart/use-action` (an item's action or the actor's own attack against the GM's targets, with an optional forced damage roll), `daggerheart/apply-damage` (resistance and thresholds through `takeDamage`; `armorSlots` marks armor to lower the severity, `askPlayer` leaves the reduction to the owner's dialog), `daggerheart/modify-resources` (hit points, stress, hope and armor as signed changes), `daggerheart/fear` (the GM's Fear pool), `daggerheart/set-condition` (any `CONFIG.statusEffects` id), `daggerheart/spotlight` (pass or clear the spotlight in the tracker's combat) and `daggerheart/get-actor-summary`. Every roll and action skips the system's dialogs; `showInChat` posts the system's own card. Hit points, stress and armor are counted in marked slots, as the system stores them. Damage, resources, conditions and action use run one at a time per actor. The system's Foundry 13 line is refused with a clear error. Out of scope: applying an action's damage, saves and effects to its targets, countdowns, death moves, rests, level-up, beastform, tag team and group rolls.
+
+### Changed
+
+- **Daggerheart action data that runs code needs "Allow Script Macros".** A trigger's `command` (`system.actions.<id>.triggers[].command`, `system.attack.triggers[].command`) is JavaScript the system runs on rolls and damage, and a macro action's `macro` names a Macro it executes. Writing either through a core command (items, actors with their embedded items, tokens, effect changes, document import, compendium writes) is now refused with `Script macros are disabled: … makes Daggerheart run JavaScript` unless the setting is on. An action that already holds one stays editable as long as that value does not change.
+
+### Technical
+
+- 8553 tests passing (+82: the eight Daggerheart slices, their request schemas and handlers, the Daggerheart script-carrier rules)
+- New bounded context `src/systems/daggerheart/` (`shared`, `rolls`, `actions`, `damage`, `resources`, `conditions`, `summary`, `spotlight`), same layering as `pf1`. `DhActor#modifyResource` does not await its own updates, so the resource and damage gateways wait (one second at most) until the actor shows the expected values before reading `after`.
+- ESLint's `GAME_SYSTEMS` now lists `pf1` and `daggerheart`, so the system-boundary import rules apply to both (pf1 was missing from the list).
+
 ## [8.20.0] - 2026-11-19
 
 ### Added
