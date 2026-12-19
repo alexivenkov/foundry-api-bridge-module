@@ -70,6 +70,15 @@ import {
   pf1ApplyDamageHandler,
   pf1SetConditionHandler,
   pf1GetActorSummaryHandler,
+  daggerheartRollTraitHandler,
+  daggerheartRollReactionHandler,
+  daggerheartUseActionHandler,
+  daggerheartApplyDamageHandler,
+  daggerheartModifyResourcesHandler,
+  daggerheartFearHandler,
+  daggerheartSetConditionHandler,
+  daggerheartSpotlightHandler,
+  daggerheartGetActorSummaryHandler,
   getWorldInfoHandler,
   getJournalsHandler,
   getJournalHandler,
@@ -582,6 +591,15 @@ function initializeWebSocket(
   commandRouter.register('pf1/apply-damage', pf1ApplyDamageHandler);
   commandRouter.register('pf1/set-condition', pf1SetConditionHandler);
   commandRouter.register('pf1/get-actor-summary', pf1GetActorSummaryHandler);
+  commandRouter.register('daggerheart/roll-trait', daggerheartRollTraitHandler);
+  commandRouter.register('daggerheart/roll-reaction', daggerheartRollReactionHandler);
+  commandRouter.register('daggerheart/use-action', daggerheartUseActionHandler);
+  commandRouter.register('daggerheart/apply-damage', daggerheartApplyDamageHandler);
+  commandRouter.register('daggerheart/modify-resources', daggerheartModifyResourcesHandler);
+  commandRouter.register('daggerheart/fear', daggerheartFearHandler);
+  commandRouter.register('daggerheart/set-condition', daggerheartSetConditionHandler);
+  commandRouter.register('daggerheart/spotlight', daggerheartSpotlightHandler);
+  commandRouter.register('daggerheart/get-actor-summary', daggerheartGetActorSummaryHandler);
   commandRouter.register('dnd5e/roll-attack', rollAttackHandler);
   commandRouter.register('roll-attack', rollAttackHandler); // @deprecated alias of 'dnd5e/roll-attack'
   commandRouter.register('dnd5e/roll-damage', rollDamageHandler);

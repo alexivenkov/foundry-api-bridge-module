@@ -342,6 +342,19 @@ export { coc7SetConditionHandler } from '@/commands/handlers/condition';
 export { pf1SetConditionHandler } from '@/commands/handlers/condition';
 export { pf1UseItemHandler } from '@/commands/handlers/item-use';
 
+// Daggerheart handlers
+export {
+  daggerheartRollTraitHandler,
+  daggerheartRollReactionHandler,
+  daggerheartApplyDamageHandler,
+  daggerheartModifyResourcesHandler,
+  daggerheartFearHandler,
+  daggerheartGetActorSummaryHandler
+} from '@/commands/handlers/actor';
+export { daggerheartSetConditionHandler } from '@/commands/handlers/condition';
+export { daggerheartUseActionHandler } from '@/commands/handlers/item-use';
+export { daggerheartSpotlightHandler } from '@/commands/handlers/combat';
+
 // PF2e strike handlers
 export {
   pf2eListStrikesHandler,

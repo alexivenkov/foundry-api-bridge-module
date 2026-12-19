@@ -28,3 +28,4 @@ export { updateCombatantGroupHandler } from './UpdateCombatantGroupHandler';
 export { deleteCombatantGroupHandler } from './DeleteCombatantGroupHandler';
 export { getCombatTrackerConfigHandler } from './GetCombatTrackerConfigHandler';
 export { updateCombatTrackerConfigHandler } from './UpdateCombatTrackerConfigHandler';
+export { daggerheartSpotlightHandler } from './DaggerheartSpotlightHandler';
