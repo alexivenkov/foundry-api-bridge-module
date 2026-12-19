@@ -10,7 +10,7 @@ import {
 import type { Pf1ConditionPort, Pf1SetConditionOutcome } from '@/systems/pf1/conditions/domain';
 
 /**
- * Anti-corruption layer over `ActorPF#setConditions` (pf1 11.11). The system
+ * Anti-corruption layer over `ActorPF#setConditions` (pf1 11.11 and 12.0). The system
  * creates or deletes the condition's active effect, clears the other
  * conditions of the same track, and skips (with a console warning) a
  * condition the actor is immune to; its answer lists only the changes it made.

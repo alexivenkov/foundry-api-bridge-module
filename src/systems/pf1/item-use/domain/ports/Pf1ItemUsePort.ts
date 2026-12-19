@@ -2,7 +2,7 @@ import type { Pf1ActorTarget } from '@/systems/pf1/shared/domain';
 import type { Pf1UseItemOutcome } from '../UseItemOutcome';
 
 /**
- * Combat toggles of the system's attack dialog (`UseOptions` of pf1 11.x).
+ * Combat toggles of the system's attack dialog (`UseOptions` of pf1 11.x and 12.x).
  * Left out on purpose: `held` (documented, never read by `ActionUse`) and
  * `haste` / `rapidShot` / `manyshot`, whose extra attacks only the attack
  * dialog adds (`AttackDialog#_toggleExtraAttack`); without it Rapid Shot would

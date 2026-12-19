@@ -1,16 +1,17 @@
 import { PF1_ABILITY_KEYS, PF1_SAVE_KEYS, type Pf1ActorTarget } from '@/systems/pf1/shared/domain';
 import {
+  actionsOf,
   activePf1Conditions,
   readPf1Health,
   resolvePf1Actor,
+  skillDataOf,
   skillIdsOf,
   skillInfoOf,
   skillNameOf,
   usesWoundsAndVigor,
   type FoundryPf1Actor,
   type FoundryPf1Game,
-  type FoundryPf1Registry,
-  type FoundryPf1SkillData
+  type FoundryPf1Registry
 } from '@/systems/pf1/shared/infrastructure';
 import type {
   Pf1AbilitySummary,
@@ -24,14 +25,31 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-function skillData(actor: FoundryPf1Actor, id: string): FoundryPf1SkillData | undefined {
-  const [main, sub] = id.split('.');
-  const skill = main === undefined ? undefined : actor.system.skills?.[main];
-  return sub === undefined ? skill : skill?.subSkills?.[sub];
+/** In-use spellbooks (pf1 11) or spellcasting profiles (pf1 12). */
+function spellbooksOf(actor: FoundryPf1Actor): Pf1SpellbookSummary[] {
+  const profiles = actor.system.spells;
+  if (profiles) {
+    return Object.entries(profiles).map(([id, profile]) => ({
+      id,
+      name: profile.parent?.name || id,
+      class: profile.class ?? '',
+      casterLevel: numberOrNull(profile.cl?.total),
+      concentration: numberOrNull(profile.concentration?.total)
+    }));
+  }
+  return Object.entries(actor.system.attributes?.spells?.spellbooks ?? {})
+    .filter(([, book]) => book.inUse === true)
+    .map(([id, book]) => ({
+      id,
+      name: book.name || book.label || id,
+      class: book.class ?? '',
+      casterLevel: numberOrNull(book.cl?.total),
+      concentration: numberOrNull(book.concentration?.total)
+    }));
 }
 
 /**
- * Reads the normalized PF1 sheet (pf1 11.11) from the actor's prepared data:
+ * Reads the normalized PF1 sheet (pf1 11.11 and 12.0) from the actor's prepared data:
  * the derived `total` / `mod` values the sheet shows. Fields an actor type does
  * not have (a trap's abilities, a haunt's skills) come back null or empty.
  */
@@ -69,7 +87,8 @@ export class Pf1SummaryGateway implements Pf1SummaryPort {
     }
 
     const speed: Record<string, number> = {};
-    for (const [mode, data] of Object.entries(attributes.speed ?? {})) {
+    // `system.movement` first: on pf1 12 `attributes.speed` is a deprecated getter.
+    for (const [mode, data] of Object.entries(system.movement ?? attributes.speed ?? {})) {
       const value = numberOrNull(data.total);
       if (value !== null && value > 0) {
         speed[mode] = value;
@@ -77,7 +96,7 @@ export class Pf1SummaryGateway implements Pf1SummaryPort {
     }
 
     const skills: Pf1SkillSummary[] = skillIdsOf(actor).map((id) => {
-      const data = skillData(actor, id);
+      const data = skillDataOf(actor, id);
       return {
         id,
         name: skillNameOf(skillInfoOf(actor, id), id),
@@ -88,15 +107,7 @@ export class Pf1SummaryGateway implements Pf1SummaryPort {
       };
     });
 
-    const spellbooks: Pf1SpellbookSummary[] = Object.entries(attributes.spells?.spellbooks ?? {})
-      .filter(([, book]) => book.inUse === true)
-      .map(([id, book]) => ({
-        id,
-        name: book.name || book.label || id,
-        class: book.class ?? '',
-        casterLevel: numberOrNull(book.cl?.total),
-        concentration: numberOrNull(book.concentration?.total)
-      }));
+    const spellbooks = spellbooksOf(actor);
 
     const summary: { -readonly [K in keyof Pf1ActorSummary]: Pf1ActorSummary[K] } = {
       actorId: actor.id,
@@ -132,18 +143,14 @@ export class Pf1SummaryGateway implements Pf1SummaryPort {
           id: item.id,
           name: item.name,
           level: numberOrNull(item.system.level),
-          spellbook: item.system.spellbook ?? '',
+          spellbook: item.system.profile ?? item.system.spellbook ?? '',
           prepared: numberOrNull(item.system.preparation?.value),
           preparedMax: numberOrNull(item.system.preparation?.max)
         })),
       usableItems: items
-        .filter((item) => item.type !== 'spell' && (item.system.actions?.length ?? 0) > 0)
-        .map((item) => ({
-          id: item.id,
-          name: item.name,
-          type: item.type,
-          actions: (item.system.actions ?? []).map((action) => ({ id: action._id ?? '', name: action.name ?? '' }))
-        })),
+        .filter((item) => item.type !== 'spell')
+        .map((item) => ({ id: item.id, name: item.name, type: item.type, actions: actionsOf(item) }))
+        .filter((item) => item.actions.length > 0),
       activeBuffs: items
         .filter((item) => item.type === 'buff' && item.system.active === true)
         .map((item) => ({ id: item.id, name: item.name, level: numberOrNull(item.system.level) }))

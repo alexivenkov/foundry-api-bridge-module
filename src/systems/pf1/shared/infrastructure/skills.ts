@@ -1,8 +1,15 @@
 import { ValidationError } from '@/systems/shared/domain/errors';
-import type { FoundryPf1Actor, FoundryPf1SkillInfo } from './foundryPf1Types';
+import type { FoundryPf1Actor, FoundryPf1SkillData, FoundryPf1SkillInfo } from './foundryPf1Types';
 
-/** Every skill id of an actor in sheet order: each main skill, then its `main.sub` children (Craft, Perform, …). */
+/**
+ * Every skill id of an actor in sheet order: each main skill, then its
+ * `main.sub` children (Craft, Perform, …). pf1 12 keeps skills as items keyed
+ * by that full id in `actor.skills`.
+ */
 export function skillIdsOf(actor: FoundryPf1Actor): string[] {
+  if (actor.skills) {
+    return [...actor.skills.keys()];
+  }
   const ids: string[] = [];
   for (const [id, skill] of Object.entries(actor.system.skills ?? {})) {
     ids.push(id);
@@ -13,13 +20,23 @@ export function skillIdsOf(actor: FoundryPf1Actor): string[] {
   return ids;
 }
 
-/** `actor.getSkillInfo` throws for an unknown id; this answers undefined instead. */
+/** `actor.getSkillInfo` throws (pf1 11) or answers null (pf1 12) for an unknown id; this answers undefined. */
 export function skillInfoOf(actor: FoundryPf1Actor, id: string): FoundryPf1SkillInfo | undefined {
   try {
-    return actor.getSkillInfo(id);
+    return actor.getSkillInfo(id) ?? undefined;
   } catch {
     return undefined;
   }
+}
+
+/** The prepared rank / mod / class-skill data of a skill id. */
+export function skillDataOf(actor: FoundryPf1Actor, id: string): FoundryPf1SkillData | undefined {
+  if (actor.skills) {
+    return actor.skills.get(id)?.system;
+  }
+  const [main, sub] = id.split('.');
+  const skill = main === undefined ? undefined : actor.system.skills?.[main];
+  return sub === undefined ? skill : skill?.subSkills?.[sub];
 }
 
 export function skillNameOf(info: FoundryPf1SkillInfo | undefined, id: string): string {
@@ -31,7 +48,7 @@ export function skillNameOf(info: FoundryPf1SkillInfo | undefined, id: string): 
  * its sheet name (`Perception`, `Craft (Alchemy)`, or the bare sub-skill name).
  */
 export function resolvePf1Skill(actor: FoundryPf1Actor, skill: string): { id: string; name: string } {
-  if (actor.system.skills === undefined) {
+  if (actor.skills === undefined && actor.system.skills === undefined) {
     throw new ValidationError(`Actor has no skills: ${actor.name}`);
   }
   const ids = skillIdsOf(actor);

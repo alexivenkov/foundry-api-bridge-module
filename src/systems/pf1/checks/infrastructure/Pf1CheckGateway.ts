@@ -9,11 +9,13 @@ import {
   readD20Result,
   resolvePf1Actor,
   resolvePf1Skill,
+  rollModeOption,
   toD20RollOutcome,
   type FoundryPf1Actor,
   type FoundryPf1Game,
   type FoundryPf1RollOptions,
-  type FoundryPf1RollResult
+  type FoundryPf1RollResult,
+  type FoundryPf1SpellcastingProfile
 } from '@/systems/pf1/shared/infrastructure';
 import type { Pf1CheckKind, Pf1CheckOutcome, Pf1CheckPort } from '@/systems/pf1/checks/domain';
 
@@ -40,7 +42,7 @@ interface CheckSubject {
 
 /**
  * Anti-corruption layer between the pf1 check port and the actor's roll
- * methods (pf1 11.11). Every roll runs with `skipDialog: true`; with
+ * methods (pf1 11.11 and 12.0). Every roll runs with `skipDialog: true`; with
  * `chatMessage: false` the system answers the message data instead of posting
  * it, so the roll is still fully evaluated by the system.
  */
@@ -53,7 +55,11 @@ export class Pf1CheckGateway implements Pf1CheckPort {
       throw new ValidationError(`Actor has no ability scores: ${actor.name}`);
     }
     const subject = { kind: 'ability', id: ability, name: ABILITY_NAMES[ability] } as const;
-    return this.run(actor, tokenId, subject, options, actor.rollAbilityTest(ability, rollOptions(options)));
+    // pf1 12 deprecates `rollAbilityTest` with a wrapper that drops the roll's result.
+    const rolling = actor.system.rollAbility
+      ? actor.system.rollAbility(ability, rollOptions(options))
+      : actor.rollAbilityTest(ability, rollOptions(options));
+    return this.run(actor, tokenId, subject, options, rolling);
   }
 
   async rollSkill(target: Pf1ActorTarget, skill: string, options: Pf1CheckOptions): Promise<Pf1CheckOutcome> {
@@ -74,16 +80,20 @@ export class Pf1CheckGateway implements Pf1CheckPort {
 
   async rollCasterLevel(target: Pf1ActorTarget, spellbook: string, options: Pf1CheckOptions): Promise<Pf1CheckOutcome> {
     const { actor, tokenId } = resolvePf1Actor(this.game, target);
-    const name = this.requireSpellbook(actor, spellbook);
+    const { name, profile } = this.requireSpellbook(actor, spellbook);
     const subject = { kind: 'caster-level', id: spellbook, name } as const;
-    return this.run(actor, tokenId, subject, options, actor.rollCL(spellbook, rollOptions(options)));
+    const rolling = profile ? profile.rollCasterLevel(rollOptions(options)) : actor.rollCL(spellbook, rollOptions(options));
+    return this.run(actor, tokenId, subject, options, rolling);
   }
 
   async rollConcentration(target: Pf1ActorTarget, spellbook: string, options: Pf1CheckOptions): Promise<Pf1CheckOutcome> {
     const { actor, tokenId } = resolvePf1Actor(this.game, target);
-    const name = this.requireSpellbook(actor, spellbook);
+    const { name, profile } = this.requireSpellbook(actor, spellbook);
     const subject = { kind: 'concentration', id: spellbook, name } as const;
-    return this.run(actor, tokenId, subject, options, actor.rollConcentration(spellbook, rollOptions(options)));
+    const rolling = profile
+      ? profile.rollConcentration(rollOptions(options))
+      : actor.rollConcentration(spellbook, rollOptions(options));
+    return this.run(actor, tokenId, subject, options, rolling);
   }
 
   private async run(
@@ -91,7 +101,7 @@ export class Pf1CheckGateway implements Pf1CheckPort {
     tokenId: string | undefined,
     subject: CheckSubject,
     options: Pf1CheckOptions,
-    rolling: Promise<FoundryPf1RollResult | undefined>
+    rolling: Promise<FoundryPf1RollResult | null | undefined>
   ): Promise<Pf1CheckOutcome> {
     const { roll, messageId } = readD20Result(await rolling);
     const d20 = toD20RollOutcome(roll);
@@ -120,8 +130,25 @@ export class Pf1CheckGateway implements Pf1CheckPort {
     return outcome;
   }
 
-  /** The book's display name; the book must exist and be in use. */
-  private requireSpellbook(actor: FoundryPf1Actor, spellbook: string): string {
+  /**
+   * The book's display name; the book must exist and be in use. pf1 12 has
+   * spellcasting profiles (items) instead, which are in use by existing.
+   */
+  private requireSpellbook(
+    actor: FoundryPf1Actor,
+    spellbook: string
+  ): { name: string; profile?: FoundryPf1SpellcastingProfile } {
+    const profiles = actor.system.spells;
+    if (profiles) {
+      const profile = profiles[spellbook];
+      if (!profile) {
+        const known = Object.keys(profiles);
+        throw new ValidationError(
+          `Spellcasting profile not found: ${spellbook}. Profiles on ${actor.name}: ${known.length > 0 ? known.join(', ') : 'none'}`
+        );
+      }
+      return { name: profile.parent?.name || spellbook, profile };
+    }
     const books = actor.system.attributes?.spells?.spellbooks ?? {};
     const inUse = Object.entries(books)
       .filter(([, book]) => book.inUse === true)
@@ -131,7 +158,7 @@ export class Pf1CheckGateway implements Pf1CheckPort {
       const known = inUse.length > 0 ? inUse.join(', ') : 'none';
       throw new ValidationError(`Spellbook not in use: ${spellbook}. Spellbooks in use on ${actor.name}: ${known}`);
     }
-    return book.name || book.label || spellbook;
+    return { name: book.name || book.label || spellbook };
   }
 }
 
@@ -147,7 +174,7 @@ function rollOptions(options: Pf1CheckOptions): FoundryPf1RollOptions {
     result.staticRoll = options.takeX;
   }
   if (options.rollMode !== undefined) {
-    result.rollMode = options.rollMode;
+    Object.assign(result, rollModeOption(options.rollMode));
   }
   return result;
 }

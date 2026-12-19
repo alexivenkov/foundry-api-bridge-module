@@ -9,6 +9,7 @@ import type {
   FoundryPf1ItemUseResult,
   FoundryPf1Registry,
   FoundryPf1RollResult,
+  FoundryPf1SkillItemSystem,
   FoundryRollData
 } from '@/systems/pf1/shared/infrastructure';
 
@@ -253,4 +254,62 @@ export function makeGame(options: FakeGameOptions = {}): FoundryPf1Game {
     actors: { get: (id: string) => actors.find((actor) => actor.id === id) },
     scenes: { get: (id: string) => (id === 's1' ? scene : undefined), active: scene }
   };
+}
+
+/** What pf1 12's `d20Roll` answers: the roll plus the message (created, or its data without an id). */
+export function v12RollResult(roll: FoundryRollData, messageId?: string): FoundryPf1RollResult {
+  return { roll: liveRoll(roll), message: messageId !== undefined ? { id: messageId, rolls: [liveRoll(roll)] } : { rolls: [] } };
+}
+
+export interface FakePf1V12Actor extends FakePf1Actor {
+  system: FoundryPf1ActorSystem & { rollAbility: jest.Mock };
+  rollCasterLevel: jest.Mock;
+  rollProfileConcentration: jest.Mock;
+}
+
+/**
+ * A pf1 12 actor shaped from the v12.0 sources: skills are `skill` items in
+ * `actor.skills` keyed by full id (`SkillModel` carries `fullName`, `mod`,
+ * `rank`, `cs`, `rt`), `getSkillInfo` answers null for unknown ids,
+ * `system.spells` maps profile identifiers to `SpellcastingModel`s, speed
+ * lives in `system.movement`, and rolls answer `{ roll, message }`.
+ */
+export function makeV12Actor(options: FakeActorOptions = {}): FakePf1V12Actor {
+  const roll = 'roll' in options ? options.roll : v12RollResult(d20RollData([12], 5));
+  const rollCasterLevel = jest.fn().mockResolvedValue(roll);
+  const rollProfileConcentration = jest.fn().mockResolvedValue(roll);
+  const base = fullSystem();
+  const { skills: _skills, ...systemRest } = base;
+  const { speed: _speed, spells: _spells, ...attributes } = base.attributes ?? {};
+  const system = {
+    ...systemRest,
+    attributes,
+    movement: { land: { total: 30 }, climb: { total: 0 }, swim: { total: 15 }, burrow: { total: 0 }, fly: { total: 0 } },
+    spells: {
+      cleric: {
+        class: 'cleric',
+        cl: { total: 3 },
+        concentration: { total: 5 },
+        parent: { name: 'Cleric Spellcasting' },
+        rollCasterLevel,
+        rollConcentration: rollProfileConcentration
+      }
+    },
+    rollAbility: jest.fn().mockResolvedValue(roll)
+  };
+  const skill = (fullName: string, rank: number, mod: number): { system: FoundryPf1SkillItemSystem } => ({
+    system: { name: fullName, fullName, rank, mod, cs: true, rt: false }
+  });
+  const skills = new Map([
+    ['acr', skill('Acrobatics', 1, 4)],
+    ['per', skill('Perception', 3, 7)],
+    ['crf', skill('Craft', 0, 0)],
+    ['crf.alchemy', skill('Craft (Alchemy)', 2, 5)]
+  ]);
+  const actor = makeActor({ ...options, system, roll }) as FakePf1V12Actor;
+  actor.skills = skills;
+  actor.getSkillInfo = (id: string) => skills.get(id)?.system ?? null;
+  actor.rollCasterLevel = rollCasterLevel;
+  actor.rollProfileConcentration = rollProfileConcentration;
+  return actor;
 }

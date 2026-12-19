@@ -1,6 +1,6 @@
 /**
- * Minimal anti-corruption view of the Pathfinder 1e system API (pf1 11.11,
- * Foundry v14). Only the members the pf1/* gateways touch are modelled; every
+ * Minimal anti-corruption view of the Pathfinder 1e system API (pf1 11.11 on
+ * Foundry 12–13, pf1 12.0 on Foundry 14). Only the members the pf1/* gateways touch are modelled; every
  * field and method was checked against the system's sources
  * (`module/documents/actor/actor-pf.mjs`, `module/documents/item/item-pf.mjs`,
  * `module/action-use/action-use.mjs`, `module/dice/d20roll.mjs`). Derived
@@ -10,7 +10,7 @@
 
 import type { Pf1AbilityKey, Pf1SaveKey } from '@/systems/pf1/shared/domain';
 
-/** `ActorRollOptions` of pf1 11.x, forwarded to `pf1.dice.d20Roll`. */
+/** `ActorRollOptions`, forwarded to `pf1.dice.d20Roll`. */
 export interface FoundryPf1RollOptions {
   skipDialog?: boolean;
   /** false: answer the message data instead of creating the ChatMessage. */
@@ -19,7 +19,10 @@ export interface FoundryPf1RollOptions {
   dc?: number;
   /** Take 10 / Take 20. */
   staticRoll?: number;
+  /** pf1 11.x. */
   rollMode?: string;
+  /** pf1 12.x: `public`, `gm`, `blind`, `self`. */
+  messageMode?: string;
 }
 
 /** A serialized `Roll` term (`term.toJSON()`): dice carry `faces` and `results`, numbers carry `number`. */
@@ -63,6 +66,9 @@ export type FoundryRollLike = { toJSON(): FoundryRollData } | FoundryRollData | 
 export interface FoundryPf1RollResult {
   id?: string | null;
   rolls?: FoundryRollLike[];
+  /** pf1 12: `d20Roll` answers `{ roll, message }`, the message created or its data. */
+  roll?: FoundryRollLike;
+  message?: FoundryPf1RollResult | null;
 }
 
 export interface FoundryPf1AbilityData {
@@ -101,6 +107,25 @@ export interface FoundryPf1SpellbookData {
   concentration?: { total?: number };
 }
 
+/** A pf1 12 `SpellcastingModel` (the `system` of a `spellcasting` item), keyed by identifier in `actor.system.spells`. */
+export interface FoundryPf1SpellcastingProfile {
+  class?: string;
+  cl?: { total?: number };
+  concentration?: { total?: number };
+  /** The spellcasting item: its name is the profile's display name. */
+  parent?: { name?: string };
+  rollCasterLevel(options?: FoundryPf1RollOptions): Promise<FoundryPf1RollResult | null | undefined>;
+  rollConcentration(options?: FoundryPf1RollOptions): Promise<FoundryPf1RollResult | null | undefined>;
+}
+
+/** A pf1 12 `SkillModel` (the `system` of a `skill` item). */
+export interface FoundryPf1SkillItemSystem extends FoundryPf1SkillInfo {
+  rank?: number;
+  mod?: number;
+  rt?: boolean;
+  cs?: boolean;
+}
+
 export interface FoundryPf1HealthData {
   value?: number;
   max?: number;
@@ -126,7 +151,9 @@ export interface FoundryPf1ActorSystem {
     init?: { total?: number };
     sr?: { total?: number };
     savingThrows?: Partial<Record<Pf1SaveKey, { total?: number }>>;
+    /** pf1 11.x; pf1 12 keeps a deprecated getter onto `system.movement`. */
     speed?: Record<string, { total?: number }>;
+    /** pf1 11.x. */
     spells?: { spellbooks?: Record<string, FoundryPf1SpellbookData> };
   };
   details?: {
@@ -135,19 +162,26 @@ export interface FoundryPf1ActorSystem {
     alignment?: string;
     xp?: { value?: number };
   };
+  /** pf1 11.x; pf1 12 keeps skills as items (`actor.skills`). */
   skills?: Record<string, FoundryPf1SkillData>;
+  /** pf1 12: movement modes (`land`, `fly`, …). */
+  movement?: Record<string, { total?: number }>;
+  /** pf1 12: spellcasting profiles by identifier. */
+  spells?: Record<string, FoundryPf1SpellcastingProfile>;
+  /** pf1 12. */
+  rollAbility?(abilityId: string, options?: FoundryPf1RollOptions): Promise<FoundryPf1RollResult | null | undefined>;
   /** Traps keep their CR here instead of under `details`. */
   cr?: { total?: number };
 }
 
-/** `actor.getSkillInfo(id)`: throws for an unknown id. */
+/** `actor.getSkillInfo(id)`: throws for an unknown id on pf1 11, answers null on pf1 12. */
 export interface FoundryPf1SkillInfo {
   id?: string;
   name?: string;
   fullName?: string;
 }
 
-/** One `ItemAction` as stored in `item.system.actions`. */
+/** One action as stored in `item.system.actions` (an array on pf1 11, an id-keyed record on pf1 12). */
 export interface FoundryPf1ActionData {
   _id?: string;
   name?: string;
@@ -156,21 +190,27 @@ export interface FoundryPf1ActionData {
 export interface FoundryPf1ItemSystem {
   /** Class level, spell level, buff level. */
   level?: number;
+  /** pf1 11.x spellbook id. */
   spellbook?: string;
+  /** pf1 12 spellcasting profile identifier. */
+  profile?: string;
   active?: boolean;
   disabled?: boolean;
   quantity?: number;
   uses?: { value?: number; max?: number; per?: string };
   preparation?: { value?: number; max?: number };
-  actions?: FoundryPf1ActionData[];
+  actions?: FoundryPf1ActionData[] | Record<string, FoundryPf1ActionData>;
   subType?: string;
 }
 
-/** `UseOptions` of pf1 11.x (`ItemPF#use({ options })`). */
+/** Use options: nested under `options` on pf1 11.x, top-level on pf1 12. */
 export interface FoundryPf1UseOptions {
   primaryAttack?: boolean;
   clCheck?: boolean;
+  /** pf1 11.x. */
   measureTemplate?: boolean;
+  /** pf1 12. */
+  areaTemplate?: boolean;
   powerAttack?: boolean;
   abilityMult?: number;
   ammo?: string;
@@ -183,12 +223,14 @@ export interface FoundryPf1UseOptions {
   charge?: boolean;
 }
 
-export interface FoundryPf1ItemUseParams {
+export interface FoundryPf1ItemUseParams extends FoundryPf1UseOptions {
   actionId?: string;
   cost?: number | null;
   skipDialog?: boolean;
   chatMessage?: boolean;
   rollMode?: string;
+  messageMode?: string;
+  /** pf1 11.x. */
   options?: FoundryPf1UseOptions;
 }
 
@@ -222,13 +264,14 @@ export interface FoundryPf1SharedActionData {
 }
 
 /**
- * `ItemPF#use` answers an `ActionUse` (with `shared`), `{ err, code }` when a
- * requirement failed, the shared data itself for an item without actions, or
+ * `ItemPF#use` answers an `ActionUse` (with `shared`), `{ err, code }` (pf1 11)
+ * or `{ error, code }` (pf1 12) when a requirement failed, the shared data itself for an item without actions, or
  * nothing when it was cancelled.
  */
 export type FoundryPf1ItemUseResult =
   | { shared: FoundryPf1SharedActionData }
   | { err: unknown; code: number }
+  | { error: unknown; code: number }
   | FoundryPf1SharedActionData
   | null
   | undefined;
@@ -238,6 +281,8 @@ export interface FoundryPf1Item {
   name: string;
   type: string;
   system: FoundryPf1ItemSystem;
+  /** The prepared actions (`Collection`). */
+  actions?: { contents: { id: string; name?: string }[] };
   use(params?: FoundryPf1ItemUseParams): Promise<FoundryPf1ItemUseResult>;
 }
 
@@ -261,7 +306,9 @@ export interface FoundryPf1Actor {
   system: FoundryPf1ActorSystem;
   items: FoundryPf1ItemsCollection;
   statuses: Set<string>;
-  getSkillInfo(skillId: string): FoundryPf1SkillInfo;
+  /** pf1 12: skill items by full id (`per`, `crf.alchemy`). */
+  skills?: Map<string, { system: FoundryPf1SkillItemSystem }>;
+  getSkillInfo(skillId: string): FoundryPf1SkillInfo | null;
   rollAbilityTest(abilityId: string, options?: FoundryPf1RollOptions): Promise<FoundryPf1RollResult | undefined>;
   rollSkill(skillId: string, options?: FoundryPf1RollOptions): Promise<FoundryPf1RollResult | undefined>;
   rollSavingThrow(saveId: string, options?: FoundryPf1RollOptions): Promise<FoundryPf1RollResult | undefined>;

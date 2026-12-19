@@ -1,7 +1,10 @@
 import { ItemNotFoundError, RollResolutionError, ValidationError } from '@/systems/shared/domain/errors';
 import type { Pf1ActorTarget } from '@/systems/pf1/shared/domain';
 import {
+  actionsOf,
+  isPf1V12,
   resolvePf1Actor,
+  rollModeOption,
   runForActor,
   toD20RollOutcome,
   toRollData,
@@ -28,7 +31,7 @@ import type {
 // Also what an item without actions answers when it lacks charges: the system only shows a notification.
 const USE_CANCELLED = 'Item use was refused or cancelled (not enough charges or uses, a module hook or an item script call)';
 
-/** `pf1.actionUse.ERR_REQUIREMENT` codes (pf1 11.11 `action-use.mjs`). */
+/** `pf1.actionUse.ERR_REQUIREMENT` (pf1 11.11) / `pf1.const.ACTION_ERRORS` (pf1 12) codes. */
 const REQUIREMENT_ERRORS: Record<number, string> = {
   1: 'no permission to use this actor',
   2: 'the item or action is disabled',
@@ -36,14 +39,18 @@ const REQUIREMENT_ERRORS: Record<number, string> = {
   4: 'not enough charges or spell slots',
   5: 'no ammunition selected',
   6: 'not enough ammunition',
-  7: 'the action type is not allowed'
+  7: 'the action type is not allowed',
+  8: 'the spell is not prepared'
 };
+
+/** Skills and spellcasting profiles are items on pf1 12, but not ones this command uses; a class and its profile share a name. */
+const NOT_USABLE_TYPES = new Set(['skill', 'spellcasting']);
 
 /** `D20RollPF.defaultOptions.critical`. */
 const DEFAULT_CRITICAL = 20;
 
 /**
- * Anti-corruption layer over `ItemPF#use` (pf1 11.11). The system's dialogs are
+ * Anti-corruption layer over `ItemPF#use` (pf1 11.11 and 12.0). The system's dialogs are
  * skipped: the default (or given) action runs as a full attack with every
  * iterative, measure-template placement is turned off (it needs a canvas
  * click), and the GM's current targets are what the system sees. The rolls are
@@ -60,11 +67,10 @@ export class Pf1ItemUseGateway implements Pf1ItemUsePort {
       requireAction(item, actionId);
     }
 
-    const params: FoundryPf1ItemUseParams = {
-      skipDialog: true,
-      chatMessage: options.showInChat,
-      options: { ...options.toggles, measureTemplate: false }
-    };
+    // pf1 12 takes the use options top-level and calls template placement `areaTemplate`.
+    const params: FoundryPf1ItemUseParams = isPf1V12()
+      ? { skipDialog: true, chatMessage: options.showInChat, ...options.toggles, areaTemplate: false }
+      : { skipDialog: true, chatMessage: options.showInChat, options: { ...options.toggles, measureTemplate: false } };
     if (actionId !== undefined) {
       params.actionId = actionId;
     }
@@ -72,7 +78,7 @@ export class Pf1ItemUseGateway implements Pf1ItemUsePort {
       params.cost = options.cost;
     }
     if (options.rollMode !== undefined) {
-      params.rollMode = options.rollMode;
+      Object.assign(params, rollModeOption(options.rollMode));
     }
 
     // Queued per actor: charges, slots and ammo are read then written, like HP.
@@ -111,7 +117,9 @@ function findItem(actor: FoundryPf1Actor, itemRef: string): FoundryPf1Item {
     return byId;
   }
   const needle = itemRef.trim().toLowerCase();
-  const matches = actor.items.contents.filter((item) => item.name.trim().toLowerCase() === needle);
+  const matches = actor.items.contents.filter(
+    (item) => !NOT_USABLE_TYPES.has(item.type) && item.name.trim().toLowerCase() === needle
+  );
   if (matches.length > 1) {
     throw new ValidationError(
       `Several items are named ${itemRef}: ${matches.map((item) => item.id).join(', ')}. Pass the item id`
@@ -125,9 +133,9 @@ function findItem(actor: FoundryPf1Actor, itemRef: string): FoundryPf1Item {
 }
 
 function requireAction(item: FoundryPf1Item, actionId: string): void {
-  const actions = item.system.actions ?? [];
-  if (!actions.some((action) => action._id === actionId)) {
-    const known = actions.map((action) => `${action._id ?? '?'} (${action.name ?? ''})`).join(', ');
+  const actions = actionsOf(item);
+  if (!actions.some((action) => action.id === actionId)) {
+    const known = actions.map((action) => `${action.id} (${action.name})`).join(', ');
     throw new ValidationError(`Action not found on ${item.name}: ${actionId}. Actions: ${known === '' ? 'none' : known}`);
   }
 }
@@ -137,7 +145,7 @@ function sharedOf(result: FoundryPf1ItemUseResult): FoundryPf1SharedActionData {
   if (result === null || result === undefined) {
     throw new RollResolutionError(USE_CANCELLED);
   }
-  if ('err' in result) {
+  if ('err' in result || 'error' in result) {
     const reason = REQUIREMENT_ERRORS[result.code] ?? `requirement ${String(result.code)} not met`;
     throw new ValidationError(`Item cannot be used: ${reason}`);
   }

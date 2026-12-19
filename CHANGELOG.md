@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **Pathfinder 1e 12.0 (Foundry 14) is supported alongside pf1 11.x.** `pf1/*` commands no longer refuse pf1 12 worlds; pf1 13+ is refused with a clear error. Written against the pf1 12.0 sources and not yet verified in a live world. Ability checks use `actor.system.rollAbility`; caster level and concentration roll on the spellcasting profile (`spellbook` now names a profile identifier on pf1 12); skills are read from skill items; `rollMode` is sent as pf1 12's `messageMode` (its `d20Roll` ignores `rollMode`); item use passes its options top-level with `areaTemplate` off and reports pf1 12's `{ error, code }` refusals, including "not prepared"; item names no longer match skill or spellcasting items; the summary reads `system.movement`, spellcasting profiles, the spell's `profile` and pf1 12's action records.
+
 ## [8.21.0] - 2026-12-02
 
 ### Added
