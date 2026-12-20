@@ -3,7 +3,16 @@ import { Pf1ItemUseGateway } from '@/systems/pf1/item-use/infrastructure/Pf1Item
 import { Pf1SummaryGateway } from '@/systems/pf1/summary/infrastructure/Pf1SummaryGateway';
 import type { Pf1CheckOptions } from '@/systems/pf1/shared/domain';
 import type { UseItemOptions } from '@/systems/pf1/item-use/domain';
-import { byActor, d20RollData, makeGame, makeItem, makeRegistry, makeV12Actor, v12RollResult } from './pf1TestFixtures';
+import {
+  byActor,
+  d20RollData,
+  installPf1V12Globals,
+  makeGame,
+  makeItem,
+  makeRegistry,
+  makeV12Actor,
+  v12RollResult
+} from './pf1TestFixtures';
 
 type Globals = Record<string, unknown>;
 
@@ -13,9 +22,18 @@ const useDefaults: UseItemOptions = { actionId: undefined, cost: undefined, roll
 describe('pf1 12 worlds', () => {
   beforeEach(() => {
     (globalThis as Globals)['game'] = { system: { id: 'pf1', version: '12.0' } };
+    installPf1V12Globals();
   });
   afterEach(() => {
     delete (globalThis as Globals)['game'];
+    delete (globalThis as Globals)['pf1'];
+  });
+
+  it('detects pf1 12 by pf1.const.messageMode even when the version string still says 11.x', async () => {
+    (globalThis as Globals)['game'] = { system: { id: 'pf1', version: '11.99' } };
+    const actor = makeV12Actor();
+    await new Pf1CheckGateway(makeGame({ actors: [actor] })).rollSave(byActor, 'will', { ...quiet, rollMode: 'gmroll' });
+    expect(actor.rollSavingThrow).toHaveBeenCalledWith('will', { skipDialog: true, chatMessage: false, messageMode: 'gm' });
   });
 
   it('rolls ability checks through system.rollAbility and reads the { roll, message } answer', async () => {
@@ -37,16 +55,21 @@ describe('pf1 12 worlds', () => {
     expect(outcome.messageId).toBeUndefined();
   });
 
-  it('resolves skills from skill items by id or name', async () => {
+  it('resolves skills from skill items by pf1 12 id, by legacy id or by name', async () => {
     const actor = makeV12Actor();
     const gateway = new Pf1CheckGateway(makeGame({ actors: [actor] }));
 
     await expect(gateway.rollSkill(byActor, 'craft (alchemy)', { ...quiet, rollMode: 'gmroll' })).resolves.toMatchObject({
-      id: 'crf.alchemy',
+      id: 'craft.alchemy',
       name: 'Craft (Alchemy)'
     });
-    expect(actor.rollSkill).toHaveBeenCalledWith('crf.alchemy', { skipDialog: true, chatMessage: false, messageMode: 'gm' });
+    expect(actor.rollSkill).toHaveBeenCalledWith('craft.alchemy', { skipDialog: true, chatMessage: false, messageMode: 'gm' });
+    await expect(gateway.rollSkill(byActor, 'perception', quiet)).resolves.toMatchObject({ id: 'perception' });
+    await expect(gateway.rollSkill(byActor, 'per', quiet)).resolves.toMatchObject({ id: 'perception', name: 'Perception' });
+    await expect(gateway.rollSkill(byActor, 'crf.alchemy', quiet)).resolves.toMatchObject({ id: 'craft.alchemy' });
+    expect(actor.rollSkill).toHaveBeenLastCalledWith('craft.alchemy', { skipDialog: true, chatMessage: false });
     await expect(gateway.rollSkill(byActor, 'Swim', quiet)).rejects.toThrow('Skill not found: Swim');
+    await expect(gateway.rollSkill(byActor, 'a.b.c', quiet)).rejects.toThrow('Skill not found: a.b.c');
   });
 
   it('rolls caster level and concentration on the spellcasting profile', async () => {
@@ -62,8 +85,21 @@ describe('pf1 12 worlds', () => {
     await gateway.rollConcentration(byActor, 'cleric', quiet);
     expect(actor.rollProfileConcentration).toHaveBeenCalled();
     expect(actor.rollCL).not.toHaveBeenCalled();
+    await expect(gateway.rollCasterLevel(byActor, 'wizard', quiet)).rejects.toThrow(
+      'Spellcasting profile not found: wizard. Profiles on Valeros: cleric'
+    );
+  });
+
+  it('falls back from the default primary book to an actor\'s only profile', async () => {
+    const actor = makeV12Actor();
+    const gateway = new Pf1CheckGateway(makeGame({ actors: [actor] }));
+
+    await expect(gateway.rollCasterLevel(byActor, 'primary', quiet)).resolves.toMatchObject({ id: 'cleric' });
+    const profiles = actor.system.spells ?? {};
+    const cleric = profiles['cleric'];
+    if (cleric) profiles['wizard'] = { ...cleric, parent: { name: 'Wizard' } };
     await expect(gateway.rollCasterLevel(byActor, 'primary', quiet)).rejects.toThrow(
-      'Spellcasting profile not found: primary. Profiles on Valeros: cleric'
+      'Spellcasting profile not found: primary. Profiles on Valeros: cleric, wizard'
     );
   });
 
@@ -83,8 +119,35 @@ describe('pf1 12 worlds', () => {
       chatMessage: false,
       powerAttack: true,
       areaTemplate: false,
+      targetSpacing: 0,
       actionId: 'act1',
       messageMode: 'self'
+    });
+  });
+
+  it('refuses an item without actions before the system throws', async () => {
+    const rope = makeItem({ name: 'Rope', type: 'loot', actions: { contents: [] } });
+    const actor = makeV12Actor({ items: [rope] });
+
+    await expect(new Pf1ItemUseGateway(makeGame({ actors: [actor] })).useItem(byActor, 'Rope', useDefaults)).rejects.toThrow(
+      'Rope has no actions to use'
+    );
+    expect(rope.use).not.toHaveBeenCalled();
+  });
+
+  it('does not read the deprecated shared.scriptData', async () => {
+    const sword = makeItem({ actions: { contents: [{ id: 'act1', name: 'Attack' }] } });
+    const shared = { chatAttacks: [] };
+    Object.defineProperty(shared, 'scriptData', {
+      get: () => {
+        throw new Error('deprecated getter read');
+      }
+    });
+    sword.use.mockResolvedValue({ shared });
+    const actor = makeV12Actor({ items: [sword] });
+
+    await expect(new Pf1ItemUseGateway(makeGame({ actors: [actor] })).useItem(byActor, 'i1', useDefaults)).resolves.toMatchObject({
+      attacks: []
     });
   });
 
@@ -113,14 +176,14 @@ describe('pf1 12 worlds', () => {
     const items = [
       makeItem({ id: 'w1', name: 'Mace', type: 'weapon', actions: { contents: [{ id: 'a1', name: 'Attack' }] } }),
       makeItem({ id: 'l1', name: 'Rope', type: 'loot', actions: { contents: [] } }),
-      makeItem({ id: 's1', name: 'Bless', type: 'spell', system: { level: 1, profile: 'cleric', preparation: { value: 1, max: 2 } } })
+      makeItem({ id: 's1', name: 'Bless', type: 'spell', system: { level: 1, profile: 'cleric', spellbook: 'deprecated-getter', preparation: { value: 1, max: 2 } } })
     ];
     const actor = makeV12Actor({ items });
 
     const summary = await new Pf1SummaryGateway(makeGame({ actors: [actor] }), makeRegistry()).getSummary(byActor);
 
     expect(summary.speed).toEqual({ land: 30, swim: 15 });
-    expect(summary.skills).toContainEqual({ id: 'crf.alchemy', name: 'Craft (Alchemy)', mod: 5, rank: 2, classSkill: true, trainedOnly: false });
+    expect(summary.skills).toContainEqual({ id: 'craft.alchemy', name: 'Craft (Alchemy)', mod: 5, rank: 2, classSkill: true, trainedOnly: false });
     expect(summary.spellbooks).toEqual([
       { id: 'cleric', name: 'Cleric Spellcasting', class: 'cleric', casterLevel: 3, concentration: 5 }
     ]);

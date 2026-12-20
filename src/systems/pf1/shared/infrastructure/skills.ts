@@ -1,4 +1,5 @@
 import { ValidationError } from '@/systems/shared/domain/errors';
+import { getPf1LegacySkillIdMapper } from './foundryPf1Types';
 import type { FoundryPf1Actor, FoundryPf1SkillData, FoundryPf1SkillInfo } from './foundryPf1Types';
 
 /**
@@ -39,12 +40,22 @@ export function skillDataOf(actor: FoundryPf1Actor, id: string): FoundryPf1Skill
   return sub === undefined ? skill : skill?.subSkills?.[sub];
 }
 
+/** pf1 12 renamed every skill id (`per` → `perception`, `crf.alchemy` → `craft.alchemy`); this maps an old one. */
+function legacySkillId(skill: string): string | undefined {
+  try {
+    return getPf1LegacySkillIdMapper()?.(skill, { warn: false });
+  } catch {
+    return undefined; // getSkillId throws for ids with more than two parts
+  }
+}
+
 export function skillNameOf(info: FoundryPf1SkillInfo | undefined, id: string): string {
   return info?.fullName ?? info?.name ?? id;
 }
 
 /**
- * A skill by its system id (`per`, `crf.alchemy`) or, case-insensitively, by
+ * A skill by its system id (`per`, `crf.alchemy`; pf1 12 also maps those old
+ * ids to `perception`, `craft.alchemy`) or, case-insensitively, by
  * its sheet name (`Perception`, `Craft (Alchemy)`, or the bare sub-skill name).
  */
 export function resolvePf1Skill(actor: FoundryPf1Actor, skill: string): { id: string; name: string } {
@@ -52,8 +63,9 @@ export function resolvePf1Skill(actor: FoundryPf1Actor, skill: string): { id: st
     throw new ValidationError(`Actor has no skills: ${actor.name}`);
   }
   const ids = skillIdsOf(actor);
-  if (ids.includes(skill)) {
-    return { id: skill, name: skillNameOf(skillInfoOf(actor, skill), skill) };
+  const byId = ids.includes(skill) ? skill : legacySkillId(skill);
+  if (byId !== undefined && ids.includes(byId)) {
+    return { id: byId, name: skillNameOf(skillInfoOf(actor, byId), byId) };
   }
   const needle = skill.trim().toLowerCase();
   for (const id of ids) {
@@ -64,6 +76,6 @@ export function resolvePf1Skill(actor: FoundryPf1Actor, skill: string): { id: st
     }
   }
   throw new ValidationError(
-    `Skill not found: ${skill}. Use a skill id such as "per", "acr" or "crf.alchemy", or the skill's name`
+    `Skill not found: ${skill}. Use a skill id such as "per" or "crf.alchemy" (pf1 12: "perception", "craft.alchemy"), or the skill's name`
   );
 }

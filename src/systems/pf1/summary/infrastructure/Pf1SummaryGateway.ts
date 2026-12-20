@@ -2,6 +2,7 @@ import { PF1_ABILITY_KEYS, PF1_SAVE_KEYS, type Pf1ActorTarget } from '@/systems/
 import {
   actionsOf,
   activePf1Conditions,
+  isPf1V12,
   readPf1Health,
   resolvePf1Actor,
   skillDataOf,
@@ -143,7 +144,8 @@ export class Pf1SummaryGateway implements Pf1SummaryPort {
           id: item.id,
           name: item.name,
           level: numberOrNull(item.system.level),
-          spellbook: item.system.profile ?? item.system.spellbook ?? '',
+          // pf1 12 keeps `spellbook` as a deprecated getter onto `profile`.
+          spellbook: (isPf1V12() ? item.system.profile : item.system.spellbook) ?? '',
           prepared: numberOrNull(item.system.preparation?.value),
           preparedMax: numberOrNull(item.system.preparation?.max)
         })),

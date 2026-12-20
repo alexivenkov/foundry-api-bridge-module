@@ -1,5 +1,6 @@
 // Foundry stores price either as a plain number (treated as gp by convention)
-// or as `{ value: number; denomination: 'pp' | 'gp' | 'ep' | 'sp' | 'cp' }`.
+// or as `{ value: number; denomination: 'pp' | 'gp' | 'ep' | 'sp' | 'cp' }`
+// (pf1 12: `{ base: number; unit: 'pp' | 'gp' | 'sp' | 'cp' }`).
 // Price.normalizeToGp converts whichever shape into a gp-denominated number;
 // returns null when input is missing or unusable.
 const DENOMINATION_TO_GP: ReadonlyMap<string, number> = new Map<string, number>([
@@ -19,19 +20,21 @@ export const Price = Object.freeze({
       return Number.isFinite(raw) ? raw : null;
     }
     if (typeof raw === 'object') {
-      const obj = raw as { value?: unknown; denomination?: unknown };
-      if (typeof obj.value !== 'number' || !Number.isFinite(obj.value)) {
+      const obj = raw as { value?: unknown; denomination?: unknown; base?: unknown; unit?: unknown };
+      const value = obj.value ?? obj.base;
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
         return null;
       }
+      const denomination = obj.denomination ?? obj.unit;
       const denom =
-        typeof obj.denomination === 'string'
-          ? obj.denomination.trim().toLowerCase()
+        typeof denomination === 'string'
+          ? denomination.trim().toLowerCase()
           : 'gp';
       const factor = DENOMINATION_TO_GP.get(denom);
       if (factor === undefined) {
         return null;
       }
-      return obj.value * factor;
+      return value * factor;
     }
     return null;
   }

@@ -267,6 +267,20 @@ export interface FakePf1V12Actor extends FakePf1Actor {
   rollProfileConcentration: jest.Mock;
 }
 
+const LEGACY_SKILL_IDS: Record<string, string> = { acr: 'acrobatics', per: 'perception', crf: 'craft' };
+
+/** `pf1.utils.compat.getSkillId` of pf1 12 for the fixture's skills (`per` → `perception`, `crf.alchemy` → `craft.alchemy`). */
+export function installPf1V12Globals(): void {
+  const getSkillId = (id: string): string => {
+    const parts = id.split('.');
+    if (parts.length > 2) throw new Error(`Invalid skill ID "${id}"`);
+    const [main = '', sub] = parts;
+    const mapped = LEGACY_SKILL_IDS[main] ?? main;
+    return sub === undefined ? mapped : `${mapped}.${sub}`;
+  };
+  (globalThis as Record<string, unknown>)['pf1'] = { const: { messageMode: { public: 'public' } }, utils: { compat: { getSkillId } } };
+}
+
 /**
  * A pf1 12 actor shaped from the v12.0 sources: skills are `skill` items in
  * `actor.skills` keyed by full id (`SkillModel` carries `fullName`, `mod`,
@@ -300,11 +314,12 @@ export function makeV12Actor(options: FakeActorOptions = {}): FakePf1V12Actor {
   const skill = (fullName: string, rank: number, mod: number): { system: FoundryPf1SkillItemSystem } => ({
     system: { name: fullName, fullName, rank, mod, cs: true, rt: false }
   });
+  // pf1 12 skill ids (`migration-data.mjs` OLD_SKILL_DATA): acr → acrobatics, per → perception, crf → craft.
   const skills = new Map([
-    ['acr', skill('Acrobatics', 1, 4)],
-    ['per', skill('Perception', 3, 7)],
-    ['crf', skill('Craft', 0, 0)],
-    ['crf.alchemy', skill('Craft (Alchemy)', 2, 5)]
+    ['acrobatics', skill('Acrobatics', 1, 4)],
+    ['perception', skill('Perception', 3, 7)],
+    ['craft', skill('Craft', 0, 0)],
+    ['craft.alchemy', skill('Craft (Alchemy)', 2, 5)]
   ]);
   const actor = makeActor({ ...options, system, roll }) as FakePf1V12Actor;
   actor.skills = skills;

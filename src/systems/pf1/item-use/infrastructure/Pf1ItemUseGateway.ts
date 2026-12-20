@@ -67,9 +67,16 @@ export class Pf1ItemUseGateway implements Pf1ItemUsePort {
       requireAction(item, actionId);
     }
 
-    // pf1 12 takes the use options top-level and calls template placement `areaTemplate`.
-    const params: FoundryPf1ItemUseParams = isPf1V12()
-      ? { skipDialog: true, chatMessage: options.showInChat, ...options.toggles, areaTemplate: false }
+    const v12 = isPf1V12();
+    // pf1 12 throws (and toasts the GM) for an item without actions; pf1 11 posts its description card.
+    if (v12 && actionsOf(item).length === 0) {
+      throw new ValidationError(`${item.name} has no actions to use`);
+    }
+    // pf1 12 takes the use options top-level and calls template placement `areaTemplate`. Its
+    // target selector (actions with target spacing, e.g. Haste) ignores skipDialog and waits for
+    // a click on the GM's screen; spacing 0 skips it and the GM's current targets are used.
+    const params: FoundryPf1ItemUseParams = v12
+      ? { skipDialog: true, chatMessage: options.showInChat, ...options.toggles, areaTemplate: false, targetSpacing: 0 }
       : { skipDialog: true, chatMessage: options.showInChat, options: { ...options.toggles, measureTemplate: false } };
     if (actionId !== undefined) {
       params.actionId = actionId;
@@ -150,7 +157,8 @@ function sharedOf(result: FoundryPf1ItemUseResult): FoundryPf1SharedActionData {
     throw new ValidationError(`Item cannot be used: ${reason}`);
   }
   const shared = 'shared' in result ? result.shared : result;
-  if (shared.reject === true || shared.scriptData?.reject === true) {
+  // pf1 12 answers nothing for a rejected use and made `scriptData` a deprecated getter onto `shared`.
+  if (shared.reject === true || (!isPf1V12() && shared.scriptData?.reject === true)) {
     throw new RollResolutionError(USE_CANCELLED);
   }
   return shared;

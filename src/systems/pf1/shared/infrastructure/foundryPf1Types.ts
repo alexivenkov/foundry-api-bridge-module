@@ -230,6 +230,8 @@ export interface FoundryPf1ItemUseParams extends FoundryPf1UseOptions {
   chatMessage?: boolean;
   rollMode?: string;
   messageMode?: string;
+  /** pf1 12: target selector spacing override; 0 skips the selector. */
+  targetSpacing?: number;
   /** pf1 11.x. */
   options?: FoundryPf1UseOptions;
 }
@@ -363,6 +365,12 @@ export interface FoundryPf1Game {
 
 export function getPf1Game(): FoundryPf1Game {
   return (globalThis as unknown as { game: FoundryPf1Game }).game;
+}
+
+/** pf1 12's `pf1.utils.compat.getSkillId`: legacy skill id (`per`, `crf.alchemy`) → pf1 12 id (`perception`, `craft.alchemy`). */
+export function getPf1LegacySkillIdMapper(): ((id: string, options: { warn: boolean }) => string) | undefined {
+  return (globalThis as unknown as { pf1?: { utils?: { compat?: { getSkillId?: (id: string, options: { warn: boolean }) => string } } } }).pf1
+    ?.utils?.compat?.getSkillId;
 }
 
 /** The system's `pf1` global (`pf1.registry`); absent under Jest unless a test installs it. */

@@ -80,16 +80,16 @@ export class Pf1CheckGateway implements Pf1CheckPort {
 
   async rollCasterLevel(target: Pf1ActorTarget, spellbook: string, options: Pf1CheckOptions): Promise<Pf1CheckOutcome> {
     const { actor, tokenId } = resolvePf1Actor(this.game, target);
-    const { name, profile } = this.requireSpellbook(actor, spellbook);
-    const subject = { kind: 'caster-level', id: spellbook, name } as const;
+    const { id, name, profile } = this.requireSpellbook(actor, spellbook);
+    const subject = { kind: 'caster-level', id, name } as const;
     const rolling = profile ? profile.rollCasterLevel(rollOptions(options)) : actor.rollCL(spellbook, rollOptions(options));
     return this.run(actor, tokenId, subject, options, rolling);
   }
 
   async rollConcentration(target: Pf1ActorTarget, spellbook: string, options: Pf1CheckOptions): Promise<Pf1CheckOutcome> {
     const { actor, tokenId } = resolvePf1Actor(this.game, target);
-    const { name, profile } = this.requireSpellbook(actor, spellbook);
-    const subject = { kind: 'concentration', id: spellbook, name } as const;
+    const { id, name, profile } = this.requireSpellbook(actor, spellbook);
+    const subject = { kind: 'concentration', id, name } as const;
     const rolling = profile
       ? profile.rollConcentration(rollOptions(options))
       : actor.rollConcentration(spellbook, rollOptions(options));
@@ -131,23 +131,26 @@ export class Pf1CheckGateway implements Pf1CheckPort {
   }
 
   /**
-   * The book's display name; the book must exist and be in use. pf1 12 has
-   * spellcasting profiles (items) instead, which are in use by existing.
+   * The book's id and display name; the book must exist and be in use. pf1 12
+   * has spellcasting profiles (items) instead, which are in use by existing.
+   * Profiles made on pf1 12 are keyed by class (`wizard`), only migrated ones
+   * keep `primary`, so the default falls back to an actor's only profile.
    */
   private requireSpellbook(
     actor: FoundryPf1Actor,
     spellbook: string
-  ): { name: string; profile?: FoundryPf1SpellcastingProfile } {
+  ): { id: string; name: string; profile?: FoundryPf1SpellcastingProfile } {
     const profiles = actor.system.spells;
     if (profiles) {
-      const profile = profiles[spellbook];
+      const ids = Object.keys(profiles);
+      const id = profiles[spellbook] === undefined && spellbook === 'primary' && ids.length === 1 ? (ids[0] ?? spellbook) : spellbook;
+      const profile = profiles[id];
       if (!profile) {
-        const known = Object.keys(profiles);
         throw new ValidationError(
-          `Spellcasting profile not found: ${spellbook}. Profiles on ${actor.name}: ${known.length > 0 ? known.join(', ') : 'none'}`
+          `Spellcasting profile not found: ${spellbook}. Profiles on ${actor.name}: ${ids.length > 0 ? ids.join(', ') : 'none'}`
         );
       }
-      return { name: profile.parent?.name || spellbook, profile };
+      return { id, name: profile.parent?.name || id, profile };
     }
     const books = actor.system.attributes?.spells?.spellbooks ?? {};
     const inUse = Object.entries(books)
@@ -158,7 +161,7 @@ export class Pf1CheckGateway implements Pf1CheckPort {
       const known = inUse.length > 0 ? inUse.join(', ') : 'none';
       throw new ValidationError(`Spellbook not in use: ${spellbook}. Spellbooks in use on ${actor.name}: ${known}`);
     }
-    return { name: book.name || book.label || spellbook };
+    return { id: spellbook, name: book.name || book.label || spellbook };
   }
 }
 

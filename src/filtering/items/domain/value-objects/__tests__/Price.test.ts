@@ -20,6 +20,12 @@ describe('Price.normalizeToGp', () => {
   });
 
   describe('object form — denomination conversion', () => {
+    it('reads the pf1 12 { base, unit } shape', () => {
+      expect(Price.normalizeToGp({ base: 15, unit: 'gp' })).toBe(15);
+      expect(Price.normalizeToGp({ base: 5, unit: 'sp' })).toBe(0.5);
+      expect(Price.normalizeToGp({ base: 2, unit: 'pp' })).toBe(20);
+    });
+
     it('converts 10gp to 10gp', () => {
       expect(Price.normalizeToGp({ value: 10, denomination: 'gp' })).toBe(10);
     });

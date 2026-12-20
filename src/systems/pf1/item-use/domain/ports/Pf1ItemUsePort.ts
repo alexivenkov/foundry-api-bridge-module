@@ -6,7 +6,9 @@ import type { Pf1UseItemOutcome } from '../UseItemOutcome';
  * Left out on purpose: `held` (documented, never read by `ActionUse`) and
  * `haste` / `rapidShot` / `manyshot`, whose extra attacks only the attack
  * dialog adds (`AttackDialog#_toggleExtraAttack`); without it Rapid Shot would
- * apply its -2 with no extra attack. Verified live on pf1 11.11.
+ * apply its -2 with no extra attack. Verified live on pf1 11.11. pf1 12 adds
+ * them without the dialog (`ActionUse#_updateExtraAttacksFromConfig`), so
+ * they could be offered there later.
  */
 export interface Pf1UseToggles {
   readonly powerAttack?: boolean;
