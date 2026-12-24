@@ -5,6 +5,8 @@ import {
   type FoundryPrototypeGame,
   type FoundryPrototypeScene
 } from '../FoundryPrototypeTokens';
+import type { CoreTokenNumbering } from '../coreTokenNumbering';
+import type { FoundryPrototypeTokenSource } from '../foundryTokenAppearanceTypes';
 import type { FoundryTokenDocument } from '../foundryTokenTypes';
 import { appearanceWriteOptions } from '../writeOptions';
 import { prototypeSource } from './tokenAppearanceSources';
@@ -29,15 +31,36 @@ function createdToken(): FoundryTokenDocument {
   };
 }
 
-type TestActor = FoundryPrototypeActor & { getTokenDocument: jest.Mock; unsaved: { updateSource: jest.Mock } };
+interface Unsaved {
+  name: string;
+  updateSource: jest.Mock;
+}
 
-function setup(generation = 13): {
+type TestActor = FoundryPrototypeActor & {
+  getTokenDocument: jest.Mock;
+  clone: jest.Mock;
+  unsaved: Unsaved;
+  /** The copy `clone` hands out, and the unsaved token built from it. */
+  copy: { getTokenDocument: jest.Mock; unsaved: Unsaved };
+};
+
+interface SetupOptions {
+  numbering?: CoreTokenNumbering;
+  prototype?: Partial<FoundryPrototypeTokenSource>;
+}
+
+function setup(
+  generation = 13,
+  options: SetupOptions = {}
+): {
   store: FoundryPrototypeTokens;
   actor: TestActor;
   keep: FoundryPrototypeScene;
 } {
-  const unsaved = { updateSource: jest.fn() };
-  const prototypeToken = prototypeSource({ texture: { ...prototypeSource().texture, scaleX: -1 } });
+  const unsaved: Unsaved = { name: 'Goblin (9)', updateSource: jest.fn() };
+  const copyUnsaved: Unsaved = { name: 'Goblin', updateSource: jest.fn() };
+  const copy = { getTokenDocument: jest.fn().mockResolvedValue(copyUnsaved), unsaved: copyUnsaved };
+  const prototypeToken = prototypeSource({ texture: { ...prototypeSource().texture, scaleX: -1 }, ...options.prototype });
   const actor: TestActor = {
     id: 'a1',
     _source: { prototypeToken },
@@ -47,7 +70,9 @@ function setup(generation = 13): {
     }),
     getTokenImages: jest.fn().mockResolvedValue(['goblin-1.webp', 'goblin-2.webp']),
     getTokenDocument: jest.fn().mockResolvedValue(unsaved),
-    unsaved
+    clone: jest.fn().mockReturnValue(copy),
+    unsaved,
+    copy
   };
   const keep: FoundryPrototypeScene = {
     id: 'keep',
@@ -71,7 +96,12 @@ function setup(generation = 13): {
     actors: { get: (id) => (id === 'a1' ? actor : undefined) },
     scenes: { get: (id) => [keep, crypt].find((scene) => scene.id === id), active: keep, contents: [keep, crypt] }
   };
-  const store = new FoundryPrototypeTokens({ getGame: () => game }, () => appearanceWriteOptions(generation, {}));
+  const numbering = options.numbering;
+  const store = new FoundryPrototypeTokens(
+    { getGame: () => game },
+    () => appearanceWriteOptions(generation, {}),
+    numbering !== undefined ? (): CoreTokenNumbering => numbering : undefined
+  );
   return { store, actor, keep };
 }
 
@@ -136,6 +166,53 @@ describe('FoundryPrototypeTokens', () => {
 
     expect(actor.getTokenDocument.mock.calls[0]?.[0]).not.toHaveProperty('detectionModes');
     expect(actor.unsaved.updateSource).toHaveBeenCalledWith({ detectionModes: [{ id: 'seeAll', enabled: true, range: null }] });
+  });
+
+  describe('a prototype that appends a number', () => {
+    const NUMBERED = { appendNumber: true };
+    const BY_CANVAS: CoreTokenNumbering = { byCanvasScene: true, canvasSceneId: null };
+
+    it.each<[string, CoreTokenNumbering]>([
+      ['no scene is on the canvas', BY_CANVAS],
+      ['another scene is on the canvas', { byCanvasScene: true, canvasSceneId: 'crypt' }]
+    ])('is numbered here by the scene of the token when the core counts on the canvas and %s', async (_case, numbering) => {
+      const { store, actor, keep } = setup(13, { numbering, prototype: NUMBERED });
+      const placed = keep.tokens.contents;
+      (placed[0] as { name: string }).name = 'Goblin (1)';
+      (placed[1] as { name: string }).name = 'Goblin (2)';
+
+      await store.createFromPrototype('keep', { actorId: 'a1', x: 100, y: 200, hidden: true });
+
+      expect(actor.getTokenDocument).not.toHaveBeenCalled();
+      expect(actor.clone).toHaveBeenCalledWith({ prototypeToken: { appendNumber: false } }, { keepId: true });
+      expect(actor.copy.getTokenDocument).toHaveBeenCalledWith({ actorId: 'a1', x: 100, y: 200, hidden: true }, { parent: keep });
+      expect(actor.copy.unsaved.updateSource).toHaveBeenCalledWith({ name: 'Goblin (2)' });
+      expect(keep.createEmbeddedDocuments).toHaveBeenCalledWith('Token', [actor.copy.unsaved]);
+    });
+
+    it('keeps the name the draft brings', async () => {
+      const { store, actor } = setup(13, { numbering: BY_CANVAS, prototype: NUMBERED });
+
+      await store.createFromPrototype('keep', { actorId: 'a1', x: 0, y: 0, name: 'Boss' });
+
+      expect(actor.copy.getTokenDocument.mock.calls[0]?.[0]).toMatchObject({ name: 'Boss' });
+      expect(actor.copy.unsaved.updateSource).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, SetupOptions]>([
+      ['the core counts on the scene of the token', { numbering: { byCanvasScene: false, canvasSceneId: null }, prototype: NUMBERED }],
+      ['the scene on the canvas is the scene of the token', { numbering: { byCanvasScene: true, canvasSceneId: 'keep' }, prototype: NUMBERED }],
+      ['the prototype is linked to its actor', { numbering: BY_CANVAS, prototype: { ...NUMBERED, actorLink: true } }],
+      ['the prototype appends no number', { numbering: BY_CANVAS, prototype: { appendNumber: false } }]
+    ])('is left to the core when %s', async (_case, options) => {
+      const { store, actor, keep } = setup(13, options);
+
+      await store.createFromPrototype('keep', { actorId: 'a1', x: 0, y: 0 });
+
+      expect(actor.clone).not.toHaveBeenCalled();
+      expect(actor.getTokenDocument).toHaveBeenCalledWith({ actorId: 'a1', x: 0, y: 0 }, { parent: keep });
+      expect(actor.unsaved.updateSource).not.toHaveBeenCalled();
+    });
   });
 
   it('fails for a scene that does not exist', async () => {

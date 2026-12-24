@@ -85,6 +85,7 @@ export {
   resolveTokenLightDarkness
 } from './rules/tokenAppearanceRules';
 export type { TokenLightState } from './rules/tokenAppearanceRules';
+export { numberedTokenName } from './rules/tokenNumbering';
 export {
   ActorTokenNotFoundError,
   CanvasTokensUnavailableError,

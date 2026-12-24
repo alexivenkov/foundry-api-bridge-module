@@ -20,6 +20,8 @@ export type {
   PrototypeGameProvider
 } from './FoundryPrototypeTokens';
 export { appearanceWriteOptions } from './writeOptions';
+export { coreTokenNumbering } from './coreTokenNumbering';
+export type { CoreTokenNumbering, FoundryNumberingGlobals } from './coreTokenNumbering';
 export type {
   AppearanceWriteOptions,
   FoundryPrototypeTokenSource,

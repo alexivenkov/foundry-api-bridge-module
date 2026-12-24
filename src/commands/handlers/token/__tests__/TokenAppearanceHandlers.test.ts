@@ -100,11 +100,13 @@ function mergedLikeCore(prototype: Record<string, unknown>, data: Record<string,
   return merged;
 }
 
+type UnsavedLikeCore = Record<string, unknown> & { name: string; updateSource: jest.Mock };
+
 interface Setup {
   deps: { gameProvider: { getGame(): TokenAppearanceGame }; globals: () => object; generation: () => number };
   token: FoundryTokenDocument;
   create: jest.Mock<Promise<FoundryTokenDocument[]>, [string, unknown[]]>;
-  actor: FoundryPrototypeActor & { getTokenDocument: jest.Mock };
+  actor: FoundryPrototypeActor & { getTokenDocument: jest.Mock; clone: jest.Mock };
 }
 
 function setup(prototype: Partial<PrototypeSource> = {}): Setup {
@@ -116,14 +118,19 @@ function setup(prototype: Partial<PrototypeSource> = {}): Setup {
     return Promise.resolve([created]);
   });
   const prototypeToken: PrototypeSource = { ...source(), randomImg: true, appendNumber: true, prependAdjective: false, ...prototype };
+  const unsavedLikeCore = (data: Record<string, unknown>): Promise<UnsavedLikeCore> => {
+    const merged = mergedLikeCore({ ...prototypeToken }, data);
+    const unsaved: UnsavedLikeCore = { ...merged, name: String(merged['name']), updateSource: jest.fn() };
+    unsaved.updateSource.mockImplementation((changes: Record<string, unknown>) => Object.assign(unsaved, changes));
+    return Promise.resolve(unsaved);
+  };
   const actor: Setup['actor'] = {
     id: 'a1',
     _source: { prototypeToken },
     update: jest.fn().mockResolvedValue(undefined),
     getTokenImages: jest.fn().mockResolvedValue(['goblin-1.webp']),
-    getTokenDocument: jest.fn((data: Record<string, unknown>) =>
-      Promise.resolve({ ...mergedLikeCore({ ...prototypeToken }, data), updateSource: jest.fn() })
-    )
+    getTokenDocument: jest.fn(unsavedLikeCore),
+    clone: jest.fn((): FoundryPrototypeActor => ({ ...actor, getTokenDocument: jest.fn(unsavedLikeCore) }))
   };
   const scene = {
     id: 'keep',
@@ -241,6 +248,17 @@ describe('token appearance handlers', () => {
       await createCreateTokenHandler(deps)({ actorId: 'a1', x: 0, y: 0, actorLink: false });
 
       expect(create.mock.calls[0]?.[1][0]).toMatchObject({ actorLink: false, name: 'Ogre', texture: { src: 'ogre.webp' } });
+    });
+
+    it('numbers the token by its own scene where the core would count the scene on the canvas', async () => {
+      const { deps, actor, create } = setup(OGRE);
+      const handler = createCreateTokenHandler({ ...deps, numbering: () => ({ byCanvasScene: true, canvasSceneId: null }) });
+
+      await handler({ actorId: 'a1', x: 0, y: 0 });
+
+      expect(actor.getTokenDocument).not.toHaveBeenCalled();
+      expect(actor.clone).toHaveBeenCalledWith({ prototypeToken: { appendNumber: false } }, { keepId: true });
+      expect(create.mock.calls[0]?.[1][0]).toMatchObject({ name: 'Ogre (1)', texture: { src: 'ogre.webp' }, disposition: 1 });
     });
 
     it('creates the bare token it always did for an actor the world does not have', async () => {

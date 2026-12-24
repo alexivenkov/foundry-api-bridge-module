@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [8.21.1] - 2026-12-24
+
+### Fixed
+
+- **`create-token` ignored the actor's prototype token.** The command handed the core only the actor id, the position and the params of the request, so every token came out with the core's defaults: the grey mystery-man image, an empty stored name, hostile disposition, no vision, 1×1 and unlinked, whatever the actor's prototype said — a friendly NPC was placed hostile and a player character as an unlinked copy. (`get-scene-tokens` still showed the actor's name, because the core fills an empty token name in when it prepares the document.) A token now starts from the prototype the way dropping the actor on the canvas builds it (`Actor#getTokenDocument`): image (a wildcard path resolves to one of its files), name with the prototype's numbering and adjective rules, size, disposition, name and bar display, vision, light, ring and the link to the actor. Only the params given in the request go on top: `hidden`, `elevation`, `rotation` and the appearance fields override their prototype values, `scale` keeps the prototype's image and mirroring, `actorLink` overrides the prototype's link. `fromPrototype: false` gives the bare token of earlier versions; `fromPrototype: true` works as before and answers `Actor not found: <id>` for an unknown actor. Without the flag a token for an actor the world does not have is still created bare.
+- **Numbered token names on Foundry before 14.357.** There `Actor#getTokenDocument` counts the tokens of the scene on the GM's canvas, whatever scene the token is for, and throws `Cannot read properties of null (reading 'tokens')` when the canvas shows no scene (foundryvtt#13974). For an unlinked prototype with "append number" the module now lets such a core build the token from a copy of the actor whose prototype appends none, and numbers it itself by the token's own scene with the rule of 13 and 14 (the lowest number no token of the actor carries). This applies whenever the scene on the canvas is not the token's scene; a `name` given in the request is kept. From 14.357 on the core does the numbering.
+- Checked by running the handler against the data models and the `Actor#getTokenDocument` of the installed Foundry 14.371 and 14.368, also with that method's numbering replaced by the one of 13.351. Not yet run in a live world. Foundry 11–13 are not installed here: their `getTokenDocument` was read from public copies of 11.315, 12.331 and 13.351, not run.
+
+### Technical
+
+- 8587 tests passing (+34: the three states of `fromPrototype` in the service, the request mapper and the handler; the numbering rule, the core detection and the gateway's detour; what the handler hands to `Actor#getTokenDocument` is compared strictly, because a key given as `undefined` wipes the prototype's value in the core's merge)
+- `CreateTokenWithAppearanceCommand.fromPrototype` is `boolean | undefined`; `TokenAppearanceService` picks the starting prototype (`startingPrototype`) and checks a light change against that prototype's light instead of a new token's defaults. `FoundryPrototypeTokens` reads `game.actors` as optional, so the pre-extraction `create-token` contract tests, whose game has no actors, pass untouched: they now lock the bare token of an unknown actor. `coreTokenNumbering` (infrastructure) tells the cores apart by `game.release` and names the scene on the canvas; `numberedTokenName` (domain) is the numbering rule.
+
 ## [8.21.0] - 2026-12-02
 
 ### Added

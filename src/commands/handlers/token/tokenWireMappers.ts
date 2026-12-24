@@ -11,6 +11,7 @@ import type {
 import {
   dispositionToWireCode,
   isUnlinkedCharacter,
+  type CoreTokenNumbering,
   type PrototypeToken,
   type Token,
   type TokenAppearance,
@@ -33,6 +34,7 @@ export interface TokenAppearanceHandlerDependencies {
   gameProvider?: TokenAppearanceGameProvider;
   globals?: TokenAppearanceGlobalsProvider;
   generation?: () => number;
+  numbering?: () => CoreTokenNumbering;
 }
 
 function toWireTexture(texture: TokenTexture): WireTokenTexture {
