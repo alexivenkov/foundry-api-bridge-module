@@ -81,6 +81,12 @@ describe('FoundryPrototypeTokens', () => {
     expect(setup().store.findPrototype('ghost')).toBeNull();
   });
 
+  it('reads no prototype from a game that holds no actors', () => {
+    const store = new FoundryPrototypeTokens({ getGame: () => ({ scenes: { get: () => undefined, active: null, contents: [] } }) });
+
+    expect(store.findPrototype('a1')).toBeNull();
+  });
+
   it('updates the prototype through the actor with the core codes', async () => {
     const { store, actor } = setup();
 

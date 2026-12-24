@@ -100,7 +100,7 @@ export function toCreateTokenWithAppearanceCommand(request: CreateTokenRequest):
       disposition: toDisposition(request.disposition),
       lockRotation: request.lockRotation
     },
-    fromPrototype: request.fromPrototype === true,
+    fromPrototype: request.fromPrototype,
     includeAppearance: request.includeAppearance === true
   };
 }

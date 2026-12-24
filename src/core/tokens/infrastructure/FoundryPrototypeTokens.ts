@@ -48,7 +48,8 @@ export interface FoundryPrototypeScene {
 }
 
 export interface FoundryPrototypeGame {
-  actors: { get(id: string): FoundryPrototypeActor | undefined };
+  /** Read as a world without actors when the game does not hold the collection. */
+  actors?: { get(id: string): FoundryPrototypeActor | undefined } | undefined;
   scenes: {
     get(id: string): FoundryPrototypeScene | undefined;
     active: FoundryPrototypeScene | null | undefined;
@@ -92,12 +93,12 @@ export class FoundryPrototypeTokens implements PrototypeTokenStore, ActorTokenIn
   ) {}
 
   findPrototype(actorId: string): PrototypeToken | null {
-    const actor = this.gameProvider.getGame().actors.get(actorId);
+    const actor = this.findActor(actorId);
     return actor ? toPrototypeToken(actor.id, actor._source.prototypeToken) : null;
   }
 
   async updatePrototype(actorId: string, changes: PrototypeTokenChanges): Promise<PrototypeToken | null> {
-    const actor = this.gameProvider.getGame().actors.get(actorId);
+    const actor = this.findActor(actorId);
     if (!actor) {
       return null;
     }
@@ -106,7 +107,7 @@ export class FoundryPrototypeTokens implements PrototypeTokenStore, ActorTokenIn
   }
 
   async tokenImages(actorId: string): Promise<readonly string[]> {
-    const actor = this.gameProvider.getGame().actors.get(actorId);
+    const actor = this.findActor(actorId);
     return actor ? [...(await actor.getTokenImages())] : [];
   }
 
@@ -121,7 +122,7 @@ export class FoundryPrototypeTokens implements PrototypeTokenStore, ActorTokenIn
     if (scene === undefined) {
       throw new SceneNotFoundError(sceneId);
     }
-    const actor = game.actors.get(draft.actorId);
+    const actor = this.findActor(draft.actorId);
     if (!actor) {
       return null;
     }
@@ -164,5 +165,9 @@ export class FoundryPrototypeTokens implements PrototypeTokenStore, ActorTokenIn
       }
     }
     return placements;
+  }
+
+  private findActor(actorId: string): FoundryPrototypeActor | undefined {
+    return this.gameProvider.getGame().actors?.get(actorId);
   }
 }
