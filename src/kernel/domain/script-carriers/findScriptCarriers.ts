@@ -14,6 +14,8 @@ import {
   DAGGERHEART_ATTACK_KEY,
   DAGGERHEART_TRIGGER_COMMAND_KEY,
   DAGGERHEART_TRIGGER_LIST_KEY,
+  PF1_SCRIPT_CALLS_KEY,
+  PF1_SCRIPT_CALL_VALUE_KEY,
   DND5E_CHARACTER_FLAGS,
   DND5E_DAMAGE_BONUS_MACRO_KEY,
   DND5E_MIDI_CONDITION_FLAGS,
@@ -48,8 +50,8 @@ import {
 import { splitOverTimeSpec } from './overTimeSpec';
 
 /**
- * Stored data that DAE, Midi-QOL, Item Macro or the Daggerheart system will later run as JavaScript, or that makes
- * them run a macro.
+ * Stored data that DAE, Midi-QOL, Item Macro, the Daggerheart system or the Pathfinder 1e system will later run as
+ * JavaScript, or that makes them run a macro.
  */
 export interface ScriptCarrier {
   /** Where the caller put it, e.g. `flags.midi-qol.onUseMacroName` or `changes.0 (macro.execute)`. */
@@ -96,6 +98,8 @@ const MIDI_SCRIPT: Verdict = { module: 'Midi-QOL', runs: 'JavaScript' };
 const ITEM_MACRO: Verdict = { module: 'Item Macro', runs: 'a macro' };
 const DAGGERHEART_MACRO: Verdict = { module: 'Daggerheart', runs: 'a macro' };
 const DAGGERHEART_SCRIPT: Verdict = { module: 'Daggerheart', runs: 'JavaScript' };
+const PF1_MACRO: Verdict = { module: 'Pathfinder 1e', runs: 'a macro' };
+const PF1_SCRIPT: Verdict = { module: 'Pathfinder 1e', runs: 'JavaScript' };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -273,6 +277,19 @@ function daggerheartVerdict(rest: readonly string[], value: unknown): Verdict | 
   return null;
 }
 
+/**
+ * `rest` is the path below `system`: the `value` of one script call (`scriptCalls.<index or id>.value`). Which of
+ * the two a call runs is decided by its `type`, a field of its own that an update may leave out or change later, so
+ * the text decides here: what can only be a reference counts as a macro, anything else as JavaScript.
+ */
+function pf1Verdict(rest: readonly string[], value: unknown): Verdict | null {
+  const ofScriptCall = rest.length === 3 && rest[0] === PF1_SCRIPT_CALLS_KEY && rest[2] === PF1_SCRIPT_CALL_VALUE_KEY;
+  if (!ofScriptCall || !holdsSomething(value)) {
+    return null;
+  }
+  return typeof value === 'string' && INERT_REFERENCE_TEXT.test(value) ? PF1_MACRO : PF1_SCRIPT;
+}
+
 function leafVerdict(path: readonly string[], value: unknown, origin: Origin): Verdict | null {
   if (typeof value === 'string' && value.includes(DAE_EVAL_MARKER)) {
     return DAE_SCRIPT;
@@ -284,7 +301,7 @@ function leafVerdict(path: readonly string[], value: unknown, origin: Origin): V
     return activityVerdict(path.slice(3), value);
   }
   if (path[0] === 'system') {
-    return daggerheartVerdict(path.slice(1), value);
+    return daggerheartVerdict(path.slice(1), value) ?? pf1Verdict(path.slice(1), value);
   }
   return null;
 }

@@ -427,3 +427,69 @@ describe('findScriptCarriers — Daggerheart actions', () => {
     expect(paths(introducedScriptCarriers(changed, stored))).toEqual(['system.actions.abc.triggers.0.command']);
   });
 });
+
+describe('findScriptCarriers — Pathfinder 1e script calls', () => {
+  const script = { _id: 'a1b2c3d4', name: 'On use', type: 'script', value: 'await actor.update({ name: "x" });', category: 'use' };
+  const macro = { _id: 'e5f6g7h8', name: 'Macro', type: 'macro', value: 'Macro.q1w2e3r4t5y6u7i8', category: 'equip' };
+
+  function found(documentType: string, data: unknown): string[] {
+    return findScriptCarriers(documentType, data).map(carrier => `${carrier.path}: ${describeCarrier(carrier)}`);
+  }
+
+  it('finds the script calls of an item, as the array of pf1 11 and the record of pf1 12', () => {
+    expect(found('Item', { system: { scriptCalls: [script, macro] } })).toEqual([
+      'system.scriptCalls.0.value: Pathfinder 1e runs JavaScript',
+      'system.scriptCalls.1.value: Pathfinder 1e runs a macro'
+    ]);
+    expect(found('Item', { system: { scriptCalls: { a1b2c3d4: script, e5f6g7h8: macro } } })).toEqual([
+      'system.scriptCalls.a1b2c3d4.value: Pathfinder 1e runs JavaScript',
+      'system.scriptCalls.e5f6g7h8.value: Pathfinder 1e runs a macro'
+    ]);
+  });
+
+  it('finds one written by a dotted key', () => {
+    expect(found('Item', { 'system.scriptCalls.a1b2c3d4.value': 'game.togglePause(true)' })).toEqual([
+      'system.scriptCalls.a1b2c3d4.value: Pathfinder 1e runs JavaScript'
+    ]);
+    expect(found('Item', { 'system.scriptCalls.a1b2c3d4': macro })).toEqual([
+      'system.scriptCalls.a1b2c3d4.value: Pathfinder 1e runs a macro'
+    ]);
+  });
+
+  it('reads code as code whatever type the call names', () => {
+    expect(found('Item', { system: { scriptCalls: [{ ...script, type: 'macro' }] } })).toEqual([
+      'system.scriptCalls.0.value: Pathfinder 1e runs JavaScript'
+    ]);
+    expect(found('Item', { system: { scriptCalls: [{ value: 'x()' }] } })).toEqual([
+      'system.scriptCalls.0.value: Pathfinder 1e runs JavaScript'
+    ]);
+  });
+
+  it('finds them in the items of an actor and of a token, and in an effect change that writes one', () => {
+    const item = { name: 'Cursed Blade', type: 'weapon', system: { scriptCalls: [script] } };
+    expect(found('Actor', { name: 'Valeros', items: [item] })).toEqual([
+      'items.0.system.scriptCalls.0.value: Pathfinder 1e runs JavaScript'
+    ]);
+    expect(found('Scene', { tokens: [{ delta: { items: [item] } }] })).toEqual([
+      'tokens.0.delta.items.0.system.scriptCalls.0.value: Pathfinder 1e runs JavaScript'
+    ]);
+    expect(change('system.scriptCalls.0.value', 'x()')).toBe('Pathfinder 1e runs JavaScript');
+  });
+
+  it('ignores a call without a value, its other fields and the same names elsewhere', () => {
+    expect(found('Item', { system: { scriptCalls: [{ ...script, value: '' }] } })).toEqual([]);
+    expect(found('Item', { system: { scriptCalls: {} } })).toEqual([]);
+    expect(found('Item', { 'system.scriptCalls.a1b2c3d4.name': 'x()', 'system.scriptCalls.a1b2c3d4.category': 'use' })).toEqual([]);
+    expect(found('Item', { system: { value: 'x()', price: { value: 3 }, scriptCalls: { value: 'x()' } } })).toEqual([]);
+    expect(found('Item', { system: { actions: { abc: { scriptCalls: [script] } } } })).toEqual([]);
+  });
+
+  it('lets a stored script call stay while the item is edited, and refuses a changed one', () => {
+    const stored = findScriptCarriers('Item', { system: { scriptCalls: { a1b2c3d4: script } } });
+    const sameWrite = findScriptCarriers('Item', { name: 'Blade +1', system: { scriptCalls: { a1b2c3d4: { ...script, name: 'Renamed' } } } });
+    expect(introducedScriptCarriers(sameWrite, stored)).toEqual([]);
+
+    const changed = findScriptCarriers('Item', { 'system.scriptCalls.a1b2c3d4.value': 'somethingElse()' });
+    expect(paths(introducedScriptCarriers(changed, stored))).toEqual(['system.scriptCalls.a1b2c3d4.value']);
+  });
+});

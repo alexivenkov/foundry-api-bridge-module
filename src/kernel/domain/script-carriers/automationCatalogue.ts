@@ -5,10 +5,11 @@
  * Re-verify after a module update: these are internal data layouts, not public API.
  *
  * The Daggerheart game system (Foundryborne `daggerheart` 2.13.4, read from its sources) is catalogued the same way:
- * it stores JavaScript and macro references in its own action data and runs them without any module.
+ * it stores JavaScript and macro references in its own action data and runs them without any module. So is the
+ * Pathfinder 1e system (`pf1` 11.11 and 12.1, read from its sources) with the script calls of its items.
  */
 
-export type AutomationModule = 'DAE' | 'Midi-QOL' | 'Item Macro' | 'Daggerheart';
+export type AutomationModule = 'DAE' | 'Midi-QOL' | 'Item Macro' | 'Daggerheart' | 'Pathfinder 1e';
 
 /** What the stored data makes the module do. */
 export type CarrierPayload = 'a macro' | 'JavaScript';
@@ -143,3 +144,14 @@ export const DAGGERHEART_TRIGGER_LIST_KEY = 'triggers';
 export const DAGGERHEART_TRIGGER_COMMAND_KEY = 'command';
 /** The Macro uuid of a macro action, executed when the action is used (`fields/action/macroField.mjs`). */
 export const DAGGERHEART_ACTION_MACRO_KEY = 'macro';
+
+/**
+ * The script calls of a pf1 item (`system.scriptCalls`, an array on pf1 11 and an id-keyed record on pf1 12, which
+ * also migrates an array it is handed). The `value` of a call is JavaScript the system wraps in a script Macro and
+ * executes, or the uuid of a Macro it executes, depending on the call's `type` (`components/script-call.mjs`:
+ * `getDelegate`, `execute`). The system runs them on item use, equip, toggle, quantity and level changes, so writing
+ * an item is enough to run one. Nothing else in either version runs stored code: the `script` change operator is
+ * migrated away.
+ */
+export const PF1_SCRIPT_CALLS_KEY = 'scriptCalls';
+export const PF1_SCRIPT_CALL_VALUE_KEY = 'value';

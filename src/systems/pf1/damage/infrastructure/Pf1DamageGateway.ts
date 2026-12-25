@@ -1,10 +1,12 @@
 import { ValidationError } from '@/systems/shared/domain/errors';
 import type { Pf1ActorTarget } from '@/systems/pf1/shared/domain';
 import {
+  isPf1V12,
   readPf1Health,
   resolvePf1Actor,
   runForActor,
   usesWoundsAndVigor,
+  type FoundryPf1ApplyDamageOptions,
   type FoundryPf1Game
 } from '@/systems/pf1/shared/infrastructure';
 import type {
@@ -31,10 +33,15 @@ export class Pf1DamageGateway implements Pf1DamagePort {
       throw new ValidationError(`Actor has no hit points: ${actor.name}`);
     }
     const woundsAndVigor = usesWoundsAndVigor(this.game, actor);
-    const systemOptions: { asNonlethal: boolean; asWounds: boolean; reduction?: number; ratio?: number } = {
+    const systemOptions: FoundryPf1ApplyDamageOptions = {
       asNonlethal: options.nonlethal,
       asWounds: options.asWounds
     };
+    // pf1 12 takes `Math.max(critMult, 1)` wounds for nonlethal damage past the vigor: without a
+    // multiplier that is NaN. 0 is what the system's own apply-damage dialog passes for no critical.
+    if (isPf1V12()) {
+      systemOptions.critMult = 0;
+    }
     if (options.reduction !== undefined) {
       systemOptions.reduction = options.reduction;
     }

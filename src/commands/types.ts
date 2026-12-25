@@ -1468,7 +1468,10 @@ export interface Pf1RollAbilityParams extends Pf1CheckOptionsParams {
 }
 
 export interface Pf1RollSkillParams extends Pf1CheckOptionsParams {
-  /** Skill id (`per`, `crf.alchemy`) or its sheet name (`Perception`, `Craft (Alchemy)`). */
+  /**
+   * Skill id or its sheet name (`Perception`, `Craft (Alchemy)`). pf1 11 ids are `per`, `crf.alchemy`; pf1 12
+   * renamed them to `perception`, `craft.alchemy`, and takes the old ones too.
+   */
   skill: string;
 }
 
@@ -1477,7 +1480,11 @@ export interface Pf1RollSaveParams extends Pf1CheckOptionsParams {
 }
 
 export interface Pf1RollSpellbookCheckParams extends Pf1CheckOptionsParams {
-  /** `primary` (default), `secondary`, `tertiary` or `spelllike`. */
+  /**
+   * pf1 11: the spellbook, `primary` (default), `secondary`, `tertiary` or `spelllike`. pf1 12: the identifier of a
+   * spellcasting profile, `primary` on a migrated actor and the class tag (`wizard`) on one made in pf1 12; left out,
+   * an actor's only profile is used. `pf1/get-actor-summary` lists them under `spellbooks`.
+   */
   spellbook?: string;
 }
 
@@ -1524,6 +1531,7 @@ export interface Pf1UseItemParams extends Pf1ActorTargetParams {
   cost?: number;
   rollMode?: Pf1RollModeWire;
   showInChat?: boolean;
+  /** Power Attack on a melee attack, Deadly Aim on a ranged one (pf1 12 has them as two options; both get this value). */
   powerAttack?: boolean;
   primaryAttack?: boolean;
   pointBlankShot?: boolean;
@@ -1532,7 +1540,10 @@ export interface Pf1UseItemParams extends Pf1ActorTargetParams {
   charge?: boolean;
   /** Roll a caster level check with the spell. */
   clCheck?: boolean;
-  /** Ammo item id; the system saves it as the weapon's default ammunition before attacking. */
+  /**
+   * Ammo item id, saved as the weapon's default ammunition before the attack, so it stays selected afterwards.
+   * Refused for an action that uses no ammunition and for an item the actor does not carry.
+   */
   ammo?: string;
 }
 

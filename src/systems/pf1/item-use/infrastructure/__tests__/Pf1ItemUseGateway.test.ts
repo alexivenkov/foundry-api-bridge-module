@@ -152,6 +152,67 @@ describe('Pf1ItemUseGateway', () => {
     await expect(gateway.useItem(byActor, 'w1', defaults)).rejects.toThrow('Item use was refused or cancelled');
   });
 
+  describe('ammo', () => {
+    const bowAction = { id: 'shoot', name: 'Shoot', ammo: { type: 'arrow' } };
+    const bow = (): ReturnType<typeof makeItem> =>
+      makeItem({ id: 'bow', name: 'Longbow', actions: { contents: [bowAction] }, defaultAction: bowAction });
+    const arrows = makeItem({ id: 'arrows', name: 'Cold Iron Arrows', type: 'loot' });
+
+    it('saves the ammunition as the default of the weapon itself, because the system never does', async () => {
+      const longbow = bow();
+      const order: string[] = [];
+      longbow.update.mockImplementation(() => Promise.resolve(order.push('update')));
+      longbow.use.mockImplementation(() => {
+        order.push('use');
+        return Promise.resolve({ shared: { chatAttacks: [] } });
+      });
+      const actor = makeActor({ items: [longbow, arrows] });
+
+      await new Pf1ItemUseGateway(makeGame({ actors: [actor] })).useItem(byActor, 'bow', {
+        ...defaults,
+        toggles: { ammo: 'arrows', pointBlankShot: true }
+      });
+
+      expect(longbow.update).toHaveBeenCalledWith({ 'system.ammo.default': 'arrows' });
+      expect(order).toEqual(['update', 'use']);
+      expect(longbow.use).toHaveBeenCalledWith({
+        skipDialog: true,
+        chatMessage: false,
+        options: { pointBlankShot: true, measureTemplate: false }
+      });
+    });
+
+    it('refuses an action that uses no ammunition and ammunition the actor does not carry, before anything is written', async () => {
+      const longbow = bow();
+      const sword = makeItem();
+      const actor = makeActor({ items: [longbow, sword, arrows] });
+      const gateway = new Pf1ItemUseGateway(makeGame({ actors: [actor] }));
+
+      await expect(gateway.useItem(byActor, 'i1', { ...defaults, toggles: { ammo: 'arrows' } })).rejects.toThrow(
+        'Longsword does not use ammunition'
+      );
+      await expect(gateway.useItem(byActor, 'bow', { ...defaults, toggles: { ammo: 'bolts' } })).rejects.toThrow(
+        'Item not found: bolts'
+      );
+      expect(longbow.update).not.toHaveBeenCalled();
+      expect(longbow.use).not.toHaveBeenCalled();
+      expect(sword.use).not.toHaveBeenCalled();
+    });
+
+    it('looks at the action that was asked for', async () => {
+      const melee = { id: 'club', name: 'Club' };
+      const longbow = makeItem({ id: 'bow', name: 'Longbow', actions: { contents: [melee, bowAction] }, defaultAction: melee });
+      const actor = makeActor({ items: [longbow, arrows] });
+      const gateway = new Pf1ItemUseGateway(makeGame({ actors: [actor] }));
+
+      await expect(gateway.useItem(byActor, 'bow', { ...defaults, toggles: { ammo: 'arrows' } })).rejects.toThrow(
+        'Longbow does not use ammunition'
+      );
+      await gateway.useItem(byActor, 'bow', { ...defaults, actionId: 'shoot', toggles: { ammo: 'arrows' } });
+      expect(longbow.update).toHaveBeenCalledWith({ 'system.ammo.default': 'arrows' });
+    });
+  });
+
   it('validates the item and action before using anything', async () => {
     const a = makeItem({ id: 'd1', name: 'Dagger' });
     const b = makeItem({ id: 'd2', name: 'dagger' });

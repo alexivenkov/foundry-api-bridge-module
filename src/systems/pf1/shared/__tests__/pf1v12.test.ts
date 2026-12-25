@@ -1,4 +1,5 @@
 import { Pf1CheckGateway } from '@/systems/pf1/checks/infrastructure/Pf1CheckGateway';
+import { Pf1DamageGateway } from '@/systems/pf1/damage/infrastructure/Pf1DamageGateway';
 import { Pf1ItemUseGateway } from '@/systems/pf1/item-use/infrastructure/Pf1ItemUseGateway';
 import { Pf1SummaryGateway } from '@/systems/pf1/summary/infrastructure/Pf1SummaryGateway';
 import type { Pf1CheckOptions } from '@/systems/pf1/shared/domain';
@@ -118,6 +119,7 @@ describe('pf1 12 worlds', () => {
       skipDialog: true,
       chatMessage: false,
       powerAttack: true,
+      deadlyAim: true,
       areaTemplate: false,
       targetSpacing: 0,
       actionId: 'act1',
@@ -170,6 +172,150 @@ describe('pf1 12 worlds', () => {
 
     await new Pf1ItemUseGateway(makeGame({ actors: [actor] })).useItem(byActor, 'Cleric', useDefaults);
     expect(items[0]?.use).toHaveBeenCalled();
+  });
+
+  it('names no critical multiplier when applying damage, so Wounds & Vigor never computes NaN wounds', async () => {
+    const actor = makeV12Actor();
+
+    await new Pf1DamageGateway(makeGame({ actors: [actor] })).applyDamage(byActor, {
+      value: 5,
+      nonlethal: true,
+      asWounds: false,
+      reduction: undefined,
+      ratio: undefined
+    });
+
+    expect(actor.applyDamage).toHaveBeenCalledWith(5, { asNonlethal: true, asWounds: false, critMult: 0 });
+  });
+
+  describe('use-item', () => {
+    const attack = (extra: object = {}): { id: string; name: string } => ({ id: 'act1', name: 'Attack', ...extra });
+    const armed = (action: { id: string; name: string }, overrides: object = {}): ReturnType<typeof makeItem> =>
+      makeItem({ actions: { contents: [action] }, defaultAction: action, ...overrides });
+    const use = (
+      item: ReturnType<typeof makeItem>,
+      game: { targets?: { combatant: { isDefeated: boolean } | null }[] },
+      options: Partial<UseItemOptions> = {}
+    ): Promise<unknown> => {
+      const actor = makeV12Actor({ items: [item] });
+      return new Pf1ItemUseGateway(makeGame({ ...game, actors: [actor] })).useItem(byActor, item.id, { ...useDefaults, ...options });
+    };
+
+    it('asks for Deadly Aim along with Power Attack, which pf1 12 applies to melee attacks only', async () => {
+      const bow = armed(attack());
+      await use(bow, {}, { toggles: { powerAttack: true, flanking: true } });
+      expect(bow.use).toHaveBeenLastCalledWith({
+        skipDialog: true,
+        chatMessage: false,
+        powerAttack: true,
+        deadlyAim: true,
+        flanking: true,
+        areaTemplate: false,
+        targetSpacing: 0
+      });
+
+      await use(bow, {}, { toggles: { powerAttack: false } });
+      expect(bow.use).toHaveBeenLastCalledWith(expect.objectContaining({ powerAttack: false, deadlyAim: false }));
+
+      await use(bow, {}, { toggles: { charge: true } });
+      expect(bow.use.mock.calls[2]?.[0]).not.toHaveProperty('deadlyAim');
+      expect(bow.use.mock.calls[2]?.[0]).not.toHaveProperty('powerAttack');
+    });
+
+    describe('an action with a target limit', () => {
+      // Distinct tokens each time: the GM's targets are a Set.
+      const alive = (): { combatant: { isDefeated: boolean } } => ({ combatant: { isDefeated: false } });
+      const loose = (): { combatant: null } => ({ combatant: null });
+      const defeated = (): { combatant: { isDefeated: boolean } } => ({ combatant: { isDefeated: true } });
+
+      it('is refused while the GM targets more tokens than it takes, instead of stopping at the system\'s token picker', async () => {
+        const ray = armed(attack({ targets: { enabled: true, limit: '2' } }), { name: 'Scorching Ray' });
+
+        await expect(use(ray, { targets: [alive(), loose(), alive()] })).rejects.toThrow(
+          'Too many targets for Scorching Ray: the action takes at most 2 and 3 are targeted. Target at most 2 tokens first'
+        );
+        expect(ray.use).not.toHaveBeenCalled();
+      });
+
+      it('runs with as many targets as it takes, not counting the defeated the system drops', async () => {
+        const ray = armed(attack({ targets: { enabled: true, limit: '2' } }));
+
+        await use(ray, { targets: [alive(), loose()] });
+        await use(ray, { targets: [alive(), loose(), defeated()] });
+        await use(ray, {});
+
+        expect(ray.use).toHaveBeenCalledTimes(3);
+      });
+
+      it('gets a formula limit from the evaluator the system uses, with the action\'s roll data', async () => {
+        const safeRollSync = jest.fn().mockReturnValue({ total: 1 });
+        Object.assign((globalThis as Globals)['pf1'] as object, { dice: { RollPF: { safeRollSync } } });
+        const getRollData = jest.fn().mockReturnValue({ cl: 4 });
+        const missile = armed(attack({ targets: { enabled: true, limit: 'floor(@cl / 4)' }, getRollData }), { name: 'Missile' });
+
+        await expect(use(missile, { targets: [alive(), alive()] })).rejects.toThrow('the action takes at most 1 and 2 are targeted');
+        expect(safeRollSync).toHaveBeenCalledWith('floor(@cl / 4)', { cl: 4 });
+      });
+
+      it.each([
+        ['takes no targets', { enabled: false, limit: '1' }],
+        ['has no limit', { enabled: true, limit: '' }],
+        ['has a limit of zero', { enabled: true, limit: '0' }],
+        ['has a limit the module cannot evaluate', { enabled: true, limit: '@cl' }]
+      ])('is not checked when it %s', async (_case, targets) => {
+        const item = armed(attack({ targets }));
+
+        await use(item, { targets: [alive(), alive(), alive()] });
+
+        expect(item.use).toHaveBeenCalledTimes(1);
+      });
+
+      it('is checked for the action that was asked for', async () => {
+        const single = attack({ targets: { enabled: true, limit: '1' } });
+        const volley = { id: 'act2', name: 'Volley' };
+        const item = makeItem({ actions: { contents: [volley, single] }, defaultAction: volley });
+        const actor = makeV12Actor({ items: [item] });
+        const gateway = new Pf1ItemUseGateway(makeGame({ actors: [actor], targets: [alive(), alive()] }));
+
+        await gateway.useItem(byActor, 'i1', useDefaults);
+        await expect(gateway.useItem(byActor, 'i1', { ...useDefaults, actionId: 'act1' })).rejects.toThrow('Too many targets');
+      });
+    });
+
+    it('does not find an item inside a container by name, as on pf1 11, but still uses it by id', async () => {
+      const potion = armed({ id: 'drink', name: 'Drink' }, { id: 'p1', name: 'Potion', type: 'consumable', inContainer: true });
+      const actor = makeV12Actor({ items: [potion] });
+      const gateway = new Pf1ItemUseGateway(makeGame({ actors: [actor] }));
+
+      await expect(gateway.useItem(byActor, 'Potion', useDefaults)).rejects.toThrow('Item not found: Potion');
+      await gateway.useItem(byActor, 'p1', useDefaults);
+      expect(potion.use).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves the ammunition as the default of the weapon and keeps the dead option away from the system', async () => {
+      const bow = armed(attack({ ammo: { type: 'arrow' } }), { id: 'bow', name: 'Longbow' });
+      const arrows = makeItem({ id: 'arrows', name: 'Arrows', type: 'ammo', actions: { contents: [] } });
+      const actor = makeV12Actor({ items: [bow, arrows] });
+
+      await new Pf1ItemUseGateway(makeGame({ actors: [actor] })).useItem(byActor, 'bow', { ...useDefaults, toggles: { ammo: 'arrows' } });
+
+      expect(bow.update).toHaveBeenCalledWith({ 'system.ammo.default': 'arrows' });
+      expect(bow.use).toHaveBeenCalledWith({ skipDialog: true, chatMessage: false, areaTemplate: false, targetSpacing: 0 });
+    });
+  });
+
+  it('leaves what sits inside containers out of the summary, as pf1 11 does', async () => {
+    const items = [
+      makeItem({ id: 'w1', name: 'Mace', type: 'weapon', actions: { contents: [{ id: 'a1', name: 'Attack' }] } }),
+      makeItem({ id: 'w2', name: 'Spare Dagger', type: 'weapon', inContainer: true, actions: { contents: [{ id: 'a2', name: 'Attack' }] } }),
+      makeItem({ id: 'b1', name: 'Packed Buff', type: 'buff', inContainer: true, system: { active: true, level: 1 }, actions: { contents: [] } })
+    ];
+    const actor = makeV12Actor({ items });
+
+    const summary = await new Pf1SummaryGateway(makeGame({ actors: [actor] }), makeRegistry()).getSummary(byActor);
+
+    expect(summary.usableItems.map((item) => item.id)).toEqual(['w1']);
+    expect(summary.activeBuffs).toEqual([]);
   });
 
   it('summarizes movement, skill items, spellcasting profiles and record-keyed actions', async () => {

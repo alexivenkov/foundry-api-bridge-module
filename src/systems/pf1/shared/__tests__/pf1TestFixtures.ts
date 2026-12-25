@@ -10,6 +10,7 @@ import type {
   FoundryPf1Registry,
   FoundryPf1RollResult,
   FoundryPf1SkillItemSystem,
+  FoundryPf1TargetToken,
   FoundryRollData
 } from '@/systems/pf1/shared/infrastructure';
 
@@ -71,6 +72,7 @@ export function createdMessage(roll: FoundryRollData, id = 'msg-1'): FoundryPf1R
 
 export interface FakePf1Item extends FoundryPf1Item {
   use: jest.Mock;
+  update: jest.Mock;
 }
 
 export function makeItem(overrides: Partial<FoundryPf1Item> & { system?: FoundryPf1ItemSystem } = {}): FakePf1Item {
@@ -80,6 +82,7 @@ export function makeItem(overrides: Partial<FoundryPf1Item> & { system?: Foundry
     type: 'weapon',
     system: { actions: [{ _id: 'act1', name: 'Attack' }] },
     use: jest.fn<Promise<FoundryPf1ItemUseResult>, []>().mockResolvedValue({ shared: { chatAttacks: [] } }),
+    update: jest.fn().mockResolvedValue(undefined),
     ...overrides
   } as FakePf1Item;
 }
@@ -244,6 +247,8 @@ export function makeRegistry(ids: string[] = ['shaken', 'frightened', 'flatFoote
 export interface FakeGameOptions {
   actors?: FoundryPf1Actor[];
   tokens?: { id: string; name: string; actor: FoundryPf1Actor | null }[];
+  /** The tokens the GM targets (`game.user.targets`); no `user` at all when left out. */
+  targets?: FoundryPf1TargetToken[];
 }
 
 export function makeGame(options: FakeGameOptions = {}): FoundryPf1Game {
@@ -252,7 +257,8 @@ export function makeGame(options: FakeGameOptions = {}): FoundryPf1Game {
   const scene = { id: 's1', tokens: { get: (id: string) => tokens.find((token) => token.id === id) } };
   return {
     actors: { get: (id: string) => actors.find((actor) => actor.id === id) },
-    scenes: { get: (id: string) => (id === 's1' ? scene : undefined), active: scene }
+    scenes: { get: (id: string) => (id === 's1' ? scene : undefined), active: scene },
+    ...(options.targets !== undefined ? { user: { targets: new Set(options.targets) } } : {})
   };
 }
 

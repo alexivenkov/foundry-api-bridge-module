@@ -2,6 +2,7 @@ import { ItemNotFoundError, RollResolutionError, ValidationError } from '@/syste
 import type { Pf1ActorTarget } from '@/systems/pf1/shared/domain';
 import {
   actionsOf,
+  getPf1FormulaEvaluator,
   isPf1V12,
   resolvePf1Actor,
   rollModeOption,
@@ -9,6 +10,7 @@ import {
   toD20RollOutcome,
   toRollData,
   toRollOutcome,
+  type FoundryPf1Action,
   type FoundryPf1Actor,
   type FoundryPf1AttackDamage,
   type FoundryPf1ChatAttack,
@@ -25,6 +27,7 @@ import type {
   Pf1DamageRollOutcome,
   Pf1ItemUsePort,
   Pf1UseItemOutcome,
+  Pf1UseToggles,
   UseItemOptions
 } from '@/systems/pf1/item-use/domain';
 
@@ -72,12 +75,20 @@ export class Pf1ItemUseGateway implements Pf1ItemUsePort {
     if (v12 && actionsOf(item).length === 0) {
       throw new ValidationError(`${item.name} has no actions to use`);
     }
+    const planned = actionToRun(item, actionId);
+    const { ammo, ...toggles } = options.toggles;
+    if (ammo !== undefined) {
+      requireAmmoUse(actor, item, planned, ammo);
+    }
+    if (v12) {
+      refuseTargetPicker(this.game, item, planned);
+    }
     // pf1 12 takes the use options top-level and calls template placement `areaTemplate`. Its
     // target selector (actions with target spacing, e.g. Haste) ignores skipDialog and waits for
     // a click on the GM's screen; spacing 0 skips it and the GM's current targets are used.
     const params: FoundryPf1ItemUseParams = v12
-      ? { skipDialog: true, chatMessage: options.showInChat, ...options.toggles, areaTemplate: false, targetSpacing: 0 }
-      : { skipDialog: true, chatMessage: options.showInChat, options: { ...options.toggles, measureTemplate: false } };
+      ? { skipDialog: true, chatMessage: options.showInChat, ...withDeadlyAim(toggles), areaTemplate: false, targetSpacing: 0 }
+      : { skipDialog: true, chatMessage: options.showInChat, options: { ...toggles, measureTemplate: false } };
     if (actionId !== undefined) {
       params.actionId = actionId;
     }
@@ -89,7 +100,14 @@ export class Pf1ItemUseGateway implements Pf1ItemUsePort {
     }
 
     // Queued per actor: charges, slots and ammo are read then written, like HP.
-    const shared = sharedOf(await runForActor(actor, () => item.use(params)));
+    const shared = sharedOf(
+      await runForActor(actor, async () => {
+        if (ammo !== undefined) {
+          await item.update?.({ 'system.ammo.default': ammo });
+        }
+        return item.use(params);
+      })
+    );
     const outcome: { -readonly [K in keyof Pf1UseItemOutcome]: Pf1UseItemOutcome[K] } = {
       actorId: actor.id,
       item: { id: item.id, name: item.name, type: item.type },
@@ -124,8 +142,9 @@ function findItem(actor: FoundryPf1Actor, itemRef: string): FoundryPf1Item {
     return byId;
   }
   const needle = itemRef.trim().toLowerCase();
+  // pf1 12 lists what sits inside containers too; a name finds only what pf1 11 listed.
   const matches = actor.items.contents.filter(
-    (item) => !NOT_USABLE_TYPES.has(item.type) && item.name.trim().toLowerCase() === needle
+    (item) => !NOT_USABLE_TYPES.has(item.type) && item.inContainer !== true && item.name.trim().toLowerCase() === needle
   );
   if (matches.length > 1) {
     throw new ValidationError(
@@ -137,6 +156,70 @@ function findItem(actor: FoundryPf1Actor, itemRef: string): FoundryPf1Item {
     throw new ItemNotFoundError(itemRef);
   }
   return match;
+}
+
+/** The prepared action a use runs: the one asked for, else the item's default. */
+function actionToRun(item: FoundryPf1Item, actionId: string | undefined): FoundryPf1Action | undefined {
+  const actions = item.actions?.contents ?? [];
+  return actionId !== undefined ? actions.find((action) => action.id === actionId) : (item.defaultAction ?? actions[0]);
+}
+
+/**
+ * `use({ ammo })` is meant to make the ammunition the weapon's default before the attack, but the
+ * system tests a `usesAmmo` that neither its items (pf1 12) nor its actions (pf1 11) have, so it
+ * saves nothing. The gateway saves the default itself; this checks it may: the action uses
+ * ammunition (an ammunition type, as the system's own dialog decides) and the actor carries the item.
+ */
+function requireAmmoUse(actor: FoundryPf1Actor, item: FoundryPf1Item, action: FoundryPf1Action | undefined, ammoId: string): void {
+  const type = action?.ammo?.type;
+  if (typeof type !== 'string' || type === '') {
+    throw new ValidationError(`${item.name} does not use ammunition`);
+  }
+  if (actor.items.get(ammoId) === undefined) {
+    throw new ItemNotFoundError(ammoId);
+  }
+}
+
+/**
+ * pf1 12 applies Power Attack to melee attacks only and has Deadly Aim as an option of its own,
+ * where pf1 11 turns `powerAttack` into Deadly Aim on a ranged attack. Both get the same answer;
+ * the system switches off the one that does not fit the action.
+ */
+function withDeadlyAim(toggles: Omit<Pf1UseToggles, 'ammo'>): Omit<Pf1UseToggles, 'ammo'> & { deadlyAim?: boolean } {
+  return toggles.powerAttack === undefined ? toggles : { ...toggles, deadlyAim: toggles.powerAttack };
+}
+
+/** The most tokens the action takes, 0 for no limit: `targets.limit` is a formula the system rolls against the action's data. */
+function targetLimitOf(action: FoundryPf1Action | undefined): number {
+  const formula = action?.targets?.enabled === false ? undefined : action?.targets?.limit?.trim();
+  if (action === undefined || formula === undefined || formula === '') {
+    return 0;
+  }
+  const plain = Number(formula);
+  if (Number.isFinite(plain)) {
+    return plain;
+  }
+  const total = getPf1FormulaEvaluator()?.(formula, action.getRollData?.() ?? {}).total;
+  return typeof total === 'number' && Number.isFinite(total) ? total : 0;
+}
+
+/**
+ * pf1 12 opens a token picker, whatever `skipDialog` says, when the user targets more tokens than
+ * the action's limit (`ActionUse#_filterTargets`). The defeated are left out first, as the system
+ * leaves them out; its disposition filter is not replayed, so an action that has one is refused
+ * on the count of every target.
+ */
+function refuseTargetPicker(game: FoundryPf1Game, item: FoundryPf1Item, action: FoundryPf1Action | undefined): void {
+  const limit = targetLimitOf(action);
+  if (limit <= 0) {
+    return;
+  }
+  const targeted = [...(game.user?.targets ?? [])].filter((token) => token.combatant?.isDefeated !== true).length;
+  if (targeted > limit) {
+    throw new ValidationError(
+      `Too many targets for ${item.name}: the action takes at most ${String(limit)} and ${String(targeted)} are targeted. Target at most ${String(limit)} tokens first`
+    );
+  }
 }
 
 function requireAction(item: FoundryPf1Item, actionId: string): void {

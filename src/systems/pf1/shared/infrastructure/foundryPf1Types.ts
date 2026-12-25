@@ -212,6 +212,8 @@ export interface FoundryPf1UseOptions {
   /** pf1 12. */
   areaTemplate?: boolean;
   powerAttack?: boolean;
+  /** pf1 12: its own option; pf1 11 applies `powerAttack` to a ranged attack as Deadly Aim. */
+  deadlyAim?: boolean;
   abilityMult?: number;
   ammo?: string;
   haste?: boolean;
@@ -278,13 +280,29 @@ export type FoundryPf1ItemUseResult =
   | null
   | undefined;
 
+/** A prepared action of an item (`ItemAction` on pf1 11, the `Action` model on pf1 12). */
+export interface FoundryPf1Action {
+  id: string;
+  name?: string;
+  /** An ammunition type makes the action use ammo (`ActionUse#usesAmmo`, the attack dialog of pf1 11). */
+  ammo?: { type?: string };
+  /** pf1 12: `enabled` false takes no targets; `limit` is a formula for the most tokens the action takes. */
+  targets?: { enabled?: boolean; limit?: string };
+  getRollData?(): Record<string, unknown>;
+}
+
 export interface FoundryPf1Item {
   id: string;
   name: string;
   type: string;
   system: FoundryPf1ItemSystem;
   /** The prepared actions (`Collection`). */
-  actions?: { contents: { id: string; name?: string }[] };
+  actions?: { contents: FoundryPf1Action[] };
+  /** The action a use without `actionId` runs: the first stored one on pf1 11, the lowest `sort` on pf1 12. */
+  defaultAction?: FoundryPf1Action;
+  /** pf1 12 lists the contents of containers in `actor.items`; pf1 11 keeps them out of it. */
+  inContainer?: boolean;
+  update?(data: Record<string, unknown>): Promise<unknown>;
   use(params?: FoundryPf1ItemUseParams): Promise<FoundryPf1ItemUseResult>;
 }
 
@@ -297,6 +315,10 @@ export interface FoundryPf1ItemsCollection {
 export interface FoundryPf1ApplyDamageOptions {
   asNonlethal?: boolean;
   asWounds?: boolean;
+  reduction?: number;
+  ratio?: number;
+  /** The critical multiplier of the hit, which Wounds & Vigor turns into extra wounds; 0 for none. */
+  critMult?: number;
 }
 
 export interface FoundryPf1Actor {
@@ -308,7 +330,7 @@ export interface FoundryPf1Actor {
   system: FoundryPf1ActorSystem;
   items: FoundryPf1ItemsCollection;
   statuses: Set<string>;
-  /** pf1 12: skill items by full id (`per`, `crf.alchemy`). */
+  /** pf1 12: skill items by full id (`perception`, `craft.alchemy`). */
   skills?: Map<string, { system: FoundryPf1SkillItemSystem }>;
   getSkillInfo(skillId: string): FoundryPf1SkillInfo | null;
   rollAbilityTest(abilityId: string, options?: FoundryPf1RollOptions): Promise<FoundryPf1RollResult | undefined>;
@@ -354,9 +376,16 @@ export interface FoundryPf1HealthConfig {
   getActorConfig(actor: FoundryPf1Actor): { rules?: { useWoundsAndVigor?: boolean } } | undefined;
 }
 
+/** A token the user targets, as `ActionUse#_filterTargets` of pf1 12 looks at it. */
+export interface FoundryPf1TargetToken {
+  combatant?: { isDefeated?: boolean } | null;
+}
+
 export interface FoundryPf1Game {
   actors: { get(id: string): FoundryPf1Actor | undefined };
   settings?: { get(scope: string, key: string): unknown };
+  /** `game.user.targets`: what an action without a placed area uses as its targets. */
+  user?: { targets?: Iterable<FoundryPf1TargetToken> } | null;
   scenes: {
     get(id: string): FoundryPf1Scene | undefined;
     active: FoundryPf1Scene | null;
@@ -371,6 +400,14 @@ export function getPf1Game(): FoundryPf1Game {
 export function getPf1LegacySkillIdMapper(): ((id: string, options: { warn: boolean }) => string) | undefined {
   return (globalThis as unknown as { pf1?: { utils?: { compat?: { getSkillId?: (id: string, options: { warn: boolean }) => string } } } }).pf1
     ?.utils?.compat?.getSkillId;
+}
+
+export type Pf1FormulaEvaluator = (formula: string, rollData: Record<string, unknown>) => { total?: number };
+
+/** `pf1.dice.RollPF.safeRollSync`: the evaluator the system runs its own formulas through; a formula it cannot read totals 0. */
+export function getPf1FormulaEvaluator(): Pf1FormulaEvaluator | undefined {
+  const rollClass = (globalThis as unknown as { pf1?: { dice?: { RollPF?: { safeRollSync?: Pf1FormulaEvaluator } } } }).pf1?.dice?.RollPF;
+  return rollClass?.safeRollSync ? (formula, rollData): { total?: number } => rollClass.safeRollSync?.(formula, rollData) ?? {} : undefined;
 }
 
 /** The system's `pf1` global (`pf1.registry`); absent under Jest unless a test installs it. */

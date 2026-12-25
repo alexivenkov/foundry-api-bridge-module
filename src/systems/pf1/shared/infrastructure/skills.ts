@@ -3,9 +3,9 @@ import { getPf1LegacySkillIdMapper } from './foundryPf1Types';
 import type { FoundryPf1Actor, FoundryPf1SkillData, FoundryPf1SkillInfo } from './foundryPf1Types';
 
 /**
- * Every skill id of an actor in sheet order: each main skill, then its
+ * Every skill id of an actor. pf1 11: in sheet order, each main skill then its
  * `main.sub` children (Craft, Perform, …). pf1 12 keeps skills as items keyed
- * by that full id in `actor.skills`.
+ * by that full id in `actor.skills`, in the order of the skill items.
  */
 export function skillIdsOf(actor: FoundryPf1Actor): string[] {
   if (actor.skills) {

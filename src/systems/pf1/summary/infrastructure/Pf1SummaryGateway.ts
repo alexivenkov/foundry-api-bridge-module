@@ -64,7 +64,8 @@ export class Pf1SummaryGateway implements Pf1SummaryPort {
     const { actor, tokenId } = resolvePf1Actor(this.game, target);
     const system = actor.system;
     const attributes = system.attributes ?? {};
-    const items = actor.items.contents;
+    // pf1 12 lists what sits inside containers too; the sheet summary keeps to what pf1 11 listed.
+    const items = actor.items.contents.filter((item) => item.inContainer !== true);
 
     const abilities: Partial<Record<(typeof PF1_ABILITY_KEYS)[number], Pf1AbilitySummary>> = {};
     for (const key of PF1_ABILITY_KEYS) {

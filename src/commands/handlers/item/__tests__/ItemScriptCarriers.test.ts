@@ -97,3 +97,50 @@ describe('item handlers — system data that automation modules run', () => {
     expect(updateOwned).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('item handlers — Pathfinder 1e script calls', () => {
+  // pf1 runs these on item use, equip, toggle and quantity changes: an array on pf1 11, a record on pf1 12.
+  const SCRIPT_CALL = { _id: 'a1b2c3d4', name: 'On use', type: 'script', value: 'await game.togglePause(true);', category: 'use' };
+  const AS_ARRAY = { scriptCalls: [SCRIPT_CALL] };
+  const AS_RECORD = { scriptCalls: { a1b2c3d4: SCRIPT_CALL } };
+  const OWNED_AS_RECORD = AS_RECORD as unknown as ItemSystemData;
+  const tail = ' Enable "Allow Script Macros" in module settings to write it via API.';
+
+  it('create-item and add-item-to-actor refuse one without the opt-in and write it with it', async () => {
+    const { game, createWorldItem, createOwned } = world();
+    const deny = { gameProvider: provider(game), scripts: DENY };
+
+    await expect(createCreateItemHandler(deny)({ name: 'Cursed Blade', type: 'weapon', system: AS_ARRAY })).rejects.toThrow(
+      'Script macros are disabled: system.scriptCalls.0.value makes Pathfinder 1e run JavaScript.' + tail
+    );
+    await expect(
+      createAddItemToActorHandler(deny)({ actorId: 'a1', name: 'Cursed Blade', type: 'weapon', system: OWNED_AS_RECORD })
+    ).rejects.toThrow('Script macros are disabled: system.scriptCalls.a1b2c3d4.value makes Pathfinder 1e run JavaScript.' + tail);
+    expect(createWorldItem).not.toHaveBeenCalled();
+    expect(createOwned).not.toHaveBeenCalled();
+
+    const allow = { gameProvider: provider(game), scripts: ALLOW };
+    await createCreateItemHandler(allow)({ name: 'Cursed Blade', type: 'weapon', system: AS_ARRAY });
+    await createAddItemToActorHandler(allow)({ actorId: 'a1', name: 'Cursed Blade', type: 'weapon', system: OWNED_AS_RECORD });
+    expect(createWorldItem).toHaveBeenCalled();
+    expect(createOwned).toHaveBeenCalled();
+  });
+
+  it('update-item and update-actor-item refuse a new script call and a macro reference', async () => {
+    const { game, updateWorldItem, updateOwned } = world();
+    const deps = { gameProvider: provider(game), scripts: DENY };
+
+    await expect(createUpdateItemHandler(deps)({ itemId: 'blade', system: AS_RECORD })).rejects.toThrow(
+      'system.scriptCalls.a1b2c3d4.value makes Pathfinder 1e run JavaScript.'
+    );
+    await expect(
+      createUpdateActorItemHandler(deps)({
+        actorId: 'a1',
+        itemId: 'sword',
+        system: { scriptCalls: { e5f6g7h8: { type: 'macro', value: 'Macro.q1w2e3r4t5y6u7i8' } } } as unknown as ItemSystemData
+      })
+    ).rejects.toThrow('system.scriptCalls.e5f6g7h8.value makes Pathfinder 1e run a macro.');
+    expect(updateWorldItem).not.toHaveBeenCalled();
+    expect(updateOwned).not.toHaveBeenCalled();
+  });
+});
