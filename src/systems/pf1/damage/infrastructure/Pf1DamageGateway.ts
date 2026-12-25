@@ -14,7 +14,7 @@ import type {
 } from '@/systems/pf1/damage/domain';
 
 /**
- * Anti-corruption layer over `ActorPF#applyDamage` (pf1 11.11): the system
+ * Anti-corruption layer over `ActorPF#applyDamage` (pf1 11.11 and 12.0): the system
  * picks hit points or Wounds & Vigor from its health settings, drains
  * temporary HP first, tracks nonlethal damage and heals nonlethal damage along
  * with lethal when its `dualHeal` setting is on. `applied` compares the

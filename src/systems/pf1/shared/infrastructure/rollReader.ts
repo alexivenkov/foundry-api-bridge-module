@@ -70,7 +70,10 @@ export function toD20RollOutcome(data: FoundryRollData): Pf1D20RollOutcome {
   };
 }
 
-/** The first roll of what `pf1.dice.d20Roll` answered, plus the message id when one was created. */
+/**
+ * The first roll of what `pf1.dice.d20Roll` answered, plus the message id when
+ * one was created: the message itself on pf1 11, `{ roll, message }` on pf1 12.
+ */
 export function readD20Result(result: FoundryPf1RollResult | undefined | null): {
   roll: FoundryRollData;
   messageId?: string;
@@ -78,10 +81,11 @@ export function readD20Result(result: FoundryPf1RollResult | undefined | null): 
   if (!result) {
     throw new RollResolutionError(ROLL_CANCELLED);
   }
-  const first = result.rolls?.[0];
+  const message = result.roll !== undefined ? result.message : result;
+  const first = result.roll ?? result.rolls?.[0];
   if (first === undefined) {
     throw new RollResolutionError('The system answered no roll');
   }
   const roll = toRollData(first);
-  return typeof result.id === 'string' ? { roll, messageId: result.id } : { roll };
+  return typeof message?.id === 'string' ? { roll, messageId: message.id } : { roll };
 }
