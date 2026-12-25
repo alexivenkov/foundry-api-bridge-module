@@ -76,13 +76,13 @@ export class TokenAppearanceService {
     const draft: TokenDraft = { ...command.draft, sight: this.resolveSight(command.draft.sight) };
     assertScaleWithoutTextureScale(draft.scale, draft.texture);
 
-    if (!command.fromPrototype) {
+    const prototype = this.startingPrototype(draft.actorId, command.fromPrototype);
+    if (prototype === null) {
       assertTokenAppearance(draft, NEW_TOKEN_LIGHT, this.deps.environment);
       const token = await this.deps.tokens.createToken({ sceneId: scene.id, draft });
       return this.withAppearance(scene.id, token, command.includeAppearance);
     }
 
-    const prototype = this.requirePrototype(draft.actorId);
     assertTokenAppearance(draft, lightStateOf(prototype), this.deps.environment);
     const token = await this.deps.prototypes.createFromPrototype(scene.id, draft);
     if (token === null) {
@@ -135,6 +135,19 @@ export class TokenAppearanceService {
 
   private resolveSight(sight: TokenSightRequest | undefined): TokenChanges['sight'] {
     return resolveSightRequest(sight, (visionMode) => this.deps.environment.visionModeDefaults(visionMode));
+  }
+
+  /**
+   * The prototype a new token starts from; null for a bare token. A request
+   * that leaves the choice open gets the prototype of a world actor, as a drop
+   * on the canvas does, and the bare token this command always created for an
+   * actor the world does not have.
+   */
+  private startingPrototype(actorId: string, fromPrototype: boolean | undefined): PrototypeToken | null {
+    if (fromPrototype === false) {
+      return null;
+    }
+    return fromPrototype === true ? this.requirePrototype(actorId) : this.deps.prototypes.findPrototype(actorId);
   }
 
   private requirePrototype(actorId: string): PrototypeToken {

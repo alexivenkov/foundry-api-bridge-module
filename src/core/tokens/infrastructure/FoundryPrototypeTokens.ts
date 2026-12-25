@@ -1,13 +1,15 @@
 import { SceneNotFoundError, findFoundryScene, type GameProvider } from '@/core/shared';
-import type {
-  ActorTokenIndex,
-  ActorTokenPlacement,
-  PrototypeToken,
-  PrototypeTokenChanges,
-  PrototypeTokenStore,
-  Token,
-  TokenDraft
+import {
+  numberedTokenName,
+  type ActorTokenIndex,
+  type ActorTokenPlacement,
+  type PrototypeToken,
+  type PrototypeTokenChanges,
+  type PrototypeTokenStore,
+  type Token,
+  type TokenDraft
 } from '@/core/tokens/domain';
+import { coreTokenNumbering, type CoreTokenNumbering } from './coreTokenNumbering';
 import type { AppearanceWriteOptions, FoundryPrototypeTokenSource } from './foundryTokenAppearanceTypes';
 import type { FoundryTokenDocument } from './foundryTokenTypes';
 import { DISPLAY_MODE_CODE, DISPOSITION_CODE } from './tokenAppearanceCodes';
@@ -17,12 +19,15 @@ import { appearanceWriteOptions } from './writeOptions';
 
 /** An unsaved token built by `Actor#getTokenDocument`. */
 export interface FoundryUnsavedTokenDocument {
+  name: string;
   updateSource(changes: Record<string, unknown>): unknown;
 }
 
 export interface FoundryPrototypeActor {
   id: string;
   _source: { prototypeToken: FoundryPrototypeTokenSource };
+  /** `Document#clone`: an unsaved copy with the data merged in; `keepId` keeps the actor's id on it. */
+  clone(data: Record<string, unknown>, context: { keepId: true }): FoundryPrototypeActor;
   update(data: Record<string, unknown>): Promise<unknown>;
   getTokenImages(): Promise<string[]>;
   getTokenDocument(data: Record<string, unknown>, options: { parent: unknown }): Promise<FoundryUnsavedTokenDocument>;
@@ -48,7 +53,8 @@ export interface FoundryPrototypeScene {
 }
 
 export interface FoundryPrototypeGame {
-  actors: { get(id: string): FoundryPrototypeActor | undefined };
+  /** Read as a world without actors when the game does not hold the collection. */
+  actors?: { get(id: string): FoundryPrototypeActor | undefined } | undefined;
   scenes: {
     get(id: string): FoundryPrototypeScene | undefined;
     active: FoundryPrototypeScene | null | undefined;
@@ -88,16 +94,17 @@ function toFoundryPrototypeData(changes: PrototypeTokenChanges, options: Appeara
 export class FoundryPrototypeTokens implements PrototypeTokenStore, ActorTokenIndex {
   constructor(
     private readonly gameProvider: PrototypeGameProvider,
-    private readonly writeOptions: () => AppearanceWriteOptions = appearanceWriteOptions
+    private readonly writeOptions: () => AppearanceWriteOptions = appearanceWriteOptions,
+    private readonly numbering: () => CoreTokenNumbering = coreTokenNumbering
   ) {}
 
   findPrototype(actorId: string): PrototypeToken | null {
-    const actor = this.gameProvider.getGame().actors.get(actorId);
+    const actor = this.findActor(actorId);
     return actor ? toPrototypeToken(actor.id, actor._source.prototypeToken) : null;
   }
 
   async updatePrototype(actorId: string, changes: PrototypeTokenChanges): Promise<PrototypeToken | null> {
-    const actor = this.gameProvider.getGame().actors.get(actorId);
+    const actor = this.findActor(actorId);
     if (!actor) {
       return null;
     }
@@ -106,7 +113,7 @@ export class FoundryPrototypeTokens implements PrototypeTokenStore, ActorTokenIn
   }
 
   async tokenImages(actorId: string): Promise<readonly string[]> {
-    const actor = this.gameProvider.getGame().actors.get(actorId);
+    const actor = this.findActor(actorId);
     return actor ? [...(await actor.getTokenImages())] : [];
   }
 
@@ -121,7 +128,7 @@ export class FoundryPrototypeTokens implements PrototypeTokenStore, ActorTokenIn
     if (scene === undefined) {
       throw new SceneNotFoundError(sceneId);
     }
-    const actor = game.actors.get(draft.actorId);
+    const actor = this.findActor(draft.actorId);
     if (!actor) {
       return null;
     }
@@ -133,7 +140,7 @@ export class FoundryPrototypeTokens implements PrototypeTokenStore, ActorTokenIn
         ...textureScale(draft.scale, actor._source.prototypeToken.texture)
       };
     }
-    const unsaved = await actor.getTokenDocument(data, { parent: scene });
+    const unsaved = await this.unsavedToken(actor, scene, data);
     if (detectionModes !== undefined) {
       unsaved.updateSource({ detectionModes });
     }
@@ -164,5 +171,36 @@ export class FoundryPrototypeTokens implements PrototypeTokenStore, ActorTokenIn
       }
     }
     return placements;
+  }
+
+  /**
+   * A core that numbers tokens by the scene on the canvas (`CoreTokenNumbering`)
+   * is not asked to number a token for any other scene: it builds the token
+   * from a copy of the actor whose prototype appends no number, and the number
+   * comes from the token's own scene. A name the draft brings stays as it is.
+   */
+  private async unsavedToken(
+    actor: FoundryPrototypeActor,
+    scene: FoundryPrototypeScene,
+    data: Record<string, unknown>
+  ): Promise<FoundryUnsavedTokenDocument> {
+    const prototype = actor._source.prototypeToken;
+    const numbering = this.numbering();
+    const numberedByAnotherScene =
+      numbering.byCanvasScene && numbering.canvasSceneId !== scene.id && prototype.appendNumber && !prototype.actorLink;
+    if (!numberedByAnotherScene) {
+      return actor.getTokenDocument(data, { parent: scene });
+    }
+    const unnumbered = actor.clone({ prototypeToken: { appendNumber: false } }, { keepId: true });
+    const unsaved = await unnumbered.getTokenDocument(data, { parent: scene });
+    if (data['name'] === undefined) {
+      const placed = scene.tokens.contents.filter((token) => token.actorId === actor.id).map((token) => token.name);
+      unsaved.updateSource({ name: numberedTokenName(unsaved.name, placed) });
+    }
+    return unsaved;
+  }
+
+  private findActor(actorId: string): FoundryPrototypeActor | undefined {
+    return this.gameProvider.getGame().actors?.get(actorId);
   }
 }

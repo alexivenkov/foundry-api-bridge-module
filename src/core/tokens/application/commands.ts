@@ -67,8 +67,12 @@ export interface SetTokenTargetCommand {
 export interface CreateTokenWithAppearanceCommand {
   readonly sceneId: string | undefined;
   readonly draft: TokenDraftRequest;
-  /** Build the token from the actor's prototype token. */
-  readonly fromPrototype: boolean;
+  /**
+   * true: the token starts from the actor's prototype token, and the actor
+   * must exist. false: a bare token. undefined: from the prototype whenever
+   * the world has the actor.
+   */
+  readonly fromPrototype: boolean | undefined;
   readonly includeAppearance: boolean;
 }
 

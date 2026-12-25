@@ -7106,9 +7106,11 @@ export interface TokenAppearanceExtras {
 
 export interface CreateTokenAppearanceParams extends TokenAppearanceChanges, TokenPlacementChanges, TokenAppearanceRequest {
   /**
-   * Build the token from the actor's prototype token (its image, size, vision, light, name rules …) the way dropping
-   * the actor on the canvas does, with the other params applied on top. Default false: the token gets the core's
-   * defaults for everything not given, as this command has always done.
+   * A token starts from the actor's prototype token (its image, name and name rules, size, disposition, vision,
+   * light, link to the actor …) the way dropping the actor on the canvas does, with the params of the request on
+   * top. Left out, that happens whenever the world has the actor, and a token of an unknown actor is created bare;
+   * true also requires the actor (`Actor not found: <id>`). false skips the prototype: the token gets the core's
+   * defaults for everything not given, which is what this command did for every token up to 8.21.
    */
   fromPrototype?: boolean;
   name?: string;

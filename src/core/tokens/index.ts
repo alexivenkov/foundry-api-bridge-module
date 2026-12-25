@@ -21,6 +21,7 @@ export type {
 export type {
   CanvasGlobalsProvider,
   CanvasInteractionGlobalsProvider,
+  CoreTokenNumbering,
   MovementGameProvider,
   MovementGlobalsProvider,
   TargetingGlobalsProvider,

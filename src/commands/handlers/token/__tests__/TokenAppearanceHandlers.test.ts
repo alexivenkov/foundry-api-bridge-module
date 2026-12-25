@@ -80,27 +80,57 @@ function tokenDocument(id: string): FoundryTokenDocument {
   return doc;
 }
 
+type PrototypeSource = FoundryPrototypeActor['_source']['prototypeToken'];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The merge of `Actor#getTokenDocument` (checked against 14.371): its data
+ * goes over the prototype key by key, and a key given as `undefined` wipes
+ * the prototype's value.
+ */
+function mergedLikeCore(prototype: Record<string, unknown>, data: Record<string, unknown>): Record<string, unknown> {
+  const merged = { ...prototype };
+  for (const [key, value] of Object.entries(data)) {
+    const current = merged[key];
+    merged[key] = isRecord(current) && isRecord(value) ? mergedLikeCore(current, value) : value;
+  }
+  return merged;
+}
+
+type UnsavedLikeCore = Record<string, unknown> & { name: string; updateSource: jest.Mock };
+
 interface Setup {
   deps: { gameProvider: { getGame(): TokenAppearanceGame }; globals: () => object; generation: () => number };
   token: FoundryTokenDocument;
-  create: jest.Mock;
-  actor: FoundryPrototypeActor;
+  create: jest.Mock<Promise<FoundryTokenDocument[]>, [string, unknown[]]>;
+  actor: FoundryPrototypeActor & { getTokenDocument: jest.Mock; clone: jest.Mock };
 }
 
-function setup(): Setup {
+function setup(prototype: Partial<PrototypeSource> = {}): Setup {
   const token = tokenDocument('t1');
   const placed = new Map<string, FoundryTokenDocument>([['t1', token]]);
-  const create = jest.fn(() => {
+  const create: Setup['create'] = jest.fn<Promise<FoundryTokenDocument[]>, [string, unknown[]]>(() => {
     const created = tokenDocument('t2');
     placed.set(created.id, created);
     return Promise.resolve([created]);
   });
-  const actor: FoundryPrototypeActor = {
+  const prototypeToken: PrototypeSource = { ...source(), randomImg: true, appendNumber: true, prependAdjective: false, ...prototype };
+  const unsavedLikeCore = (data: Record<string, unknown>): Promise<UnsavedLikeCore> => {
+    const merged = mergedLikeCore({ ...prototypeToken }, data);
+    const unsaved: UnsavedLikeCore = { ...merged, name: String(merged['name']), updateSource: jest.fn() };
+    unsaved.updateSource.mockImplementation((changes: Record<string, unknown>) => Object.assign(unsaved, changes));
+    return Promise.resolve(unsaved);
+  };
+  const actor: Setup['actor'] = {
     id: 'a1',
-    _source: { prototypeToken: { ...source(), randomImg: true, appendNumber: true, prependAdjective: false } },
+    _source: { prototypeToken },
     update: jest.fn().mockResolvedValue(undefined),
     getTokenImages: jest.fn().mockResolvedValue(['goblin-1.webp']),
-    getTokenDocument: jest.fn().mockResolvedValue({ updateSource: jest.fn() })
+    getTokenDocument: jest.fn(unsavedLikeCore),
+    clone: jest.fn((): FoundryPrototypeActor => ({ ...actor, getTokenDocument: jest.fn(unsavedLikeCore) }))
   };
   const scene = {
     id: 'keep',
@@ -120,8 +150,8 @@ function setup(): Setup {
 }
 
 describe('token appearance handlers', () => {
-  it('creates a token with appearance fields and returns the appearance on request', async () => {
-    const { deps, create } = setup();
+  it('creates a bare token with appearance fields when the prototype is declined, and returns the appearance on request', async () => {
+    const { deps, create, actor } = setup();
 
     const result = await createCreateTokenHandler(deps)({
       actorId: 'a1',
@@ -129,9 +159,11 @@ describe('token appearance handlers', () => {
       y: 200,
       depth: 2,
       light: { dim: 30, color: '#f80' },
+      fromPrototype: false,
       includeAppearance: true
     });
 
+    expect(actor.getTokenDocument).not.toHaveBeenCalled();
     expect(create).toHaveBeenCalledWith('Token', [{ actorId: 'a1', x: 100, y: 200, depth: 2, light: { dim: 30, color: '#ff8800' } }]);
     expect(result.id).toBe('t2');
     expect(result.appearance).toMatchObject({ depth: 1, sight: { visionMode: 'darkvision' }, detectionModes: [{ id: 'basicSight', range: 60 }] });
@@ -144,6 +176,99 @@ describe('token appearance handlers', () => {
 
     expect(actor.getTokenDocument).toHaveBeenCalledWith({ actorId: 'a1', x: 10, y: 20 }, expect.objectContaining({ parent: expect.anything() as unknown }));
     expect(create).toHaveBeenCalledTimes(1);
+    await expect(createCreateTokenHandler(deps)({ actorId: 'ghost', x: 10, y: 20, fromPrototype: true })).rejects.toThrow(
+      'Actor not found: ghost'
+    );
+  });
+
+  describe('create-token without fromPrototype', () => {
+    const OGRE: Partial<PrototypeSource> = {
+      name: 'Ogre',
+      width: 2,
+      height: 2,
+      disposition: 1,
+      displayName: 50,
+      texture: { ...source().texture, src: 'ogre.webp', scaleX: -1, tint: '#00ff00' },
+      light: { ...source().light, dim: 40, bright: 20 }
+    };
+
+    it('starts from the prototype of the actor, handing the core nothing but the actor and the position', async () => {
+      const { deps, actor, create } = setup(OGRE);
+
+      await createCreateTokenHandler(deps)({ actorId: 'a1', x: 1000, y: 1000 });
+
+      expect(actor.getTokenDocument.mock.calls[0]?.[0]).toStrictEqual({ actorId: 'a1', x: 1000, y: 1000 });
+      expect(create.mock.calls[0]?.[1][0]).toMatchObject({
+        actorId: 'a1',
+        x: 1000,
+        y: 1000,
+        name: 'Ogre',
+        texture: { src: 'ogre.webp', scaleX: -1, scaleY: 1, tint: '#00ff00' },
+        disposition: 1,
+        displayName: 50,
+        width: 2,
+        height: 2,
+        actorLink: false,
+        sight: { enabled: true, range: 60, visionMode: 'darkvision' },
+        light: { dim: 40, bright: 20 }
+      });
+    });
+
+    it('puts the params of the request, and only those, over the prototype', async () => {
+      const { deps, actor, create } = setup(OGRE);
+
+      await createCreateTokenHandler(deps)({ actorId: 'a1', x: 0, y: 0, hidden: true, elevation: 10, rotation: 45, scale: 1.5, actorLink: true });
+
+      expect(actor.getTokenDocument.mock.calls[0]?.[0]).toStrictEqual({
+        actorId: 'a1',
+        x: 0,
+        y: 0,
+        hidden: true,
+        elevation: 10,
+        rotation: 45,
+        actorLink: true,
+        texture: { scaleX: -1.5, scaleY: 1.5 }
+      });
+      expect(create.mock.calls[0]?.[1][0]).toMatchObject({
+        hidden: true,
+        elevation: 10,
+        rotation: 45,
+        actorLink: true,
+        name: 'Ogre',
+        texture: { src: 'ogre.webp', scaleX: -1.5, scaleY: 1.5, tint: '#00ff00' },
+        disposition: 1,
+        width: 2,
+        light: { dim: 40 }
+      });
+    });
+
+    it('unlinks the token of a linked prototype on request, keeping its name and image', async () => {
+      const { deps, create } = setup({ ...OGRE, actorLink: true });
+
+      await createCreateTokenHandler(deps)({ actorId: 'a1', x: 0, y: 0, actorLink: false });
+
+      expect(create.mock.calls[0]?.[1][0]).toMatchObject({ actorLink: false, name: 'Ogre', texture: { src: 'ogre.webp' } });
+    });
+
+    it('numbers the token by its own scene where the core would count the scene on the canvas', async () => {
+      const { deps, actor, create } = setup(OGRE);
+      const handler = createCreateTokenHandler({ ...deps, numbering: () => ({ byCanvasScene: true, canvasSceneId: null }) });
+
+      await handler({ actorId: 'a1', x: 0, y: 0 });
+
+      expect(actor.getTokenDocument).not.toHaveBeenCalled();
+      expect(actor.clone).toHaveBeenCalledWith({ prototypeToken: { appendNumber: false } }, { keepId: true });
+      expect(create.mock.calls[0]?.[1][0]).toMatchObject({ name: 'Ogre (1)', texture: { src: 'ogre.webp' }, disposition: 1 });
+    });
+
+    it('creates the bare token it always did for an actor the world does not have', async () => {
+      const { deps, actor, create } = setup(OGRE);
+
+      await createCreateTokenHandler(deps)({ actorId: 'ghost', x: 5, y: 6, hidden: true });
+
+      expect(actor.getTokenDocument).not.toHaveBeenCalled();
+      expect(create).toHaveBeenCalledWith('Token', [{ actorId: 'ghost', x: 5, y: 6, hidden: true }]);
+    });
   });
 
   it('applies the vision mode defaults on update when asked to', async () => {

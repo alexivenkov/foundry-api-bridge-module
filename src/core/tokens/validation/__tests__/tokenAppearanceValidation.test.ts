@@ -55,6 +55,16 @@ describe('token appearance validation', () => {
     });
   });
 
+  it.each([
+    [{}, undefined],
+    [{ fromPrototype: true }, true],
+    [{ fromPrototype: false }, false]
+  ])('leaves the prototype choice of create-token open unless the request makes it: %j', (choice, expected) => {
+    const command = toCreateTokenWithAppearanceCommand(parseRequest(createTokenRequestSchema, { actorId: 'a1', x: 1, y: 2, ...choice }));
+
+    expect(command.fromPrototype).toBe(expected);
+  });
+
   it('keeps the legacy numeric codes of update-token and adds the names', () => {
     const byNumber = toUpdateTokenWithAppearanceCommand(parseRequest(updateTokenRequestSchema, { tokenId: 't', disposition: -2, displayName: 50 }));
     const byName = toUpdateTokenWithAppearanceCommand(

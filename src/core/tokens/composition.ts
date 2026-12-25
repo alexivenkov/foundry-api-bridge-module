@@ -26,8 +26,10 @@ import {
   FoundryTokenTargeting,
   WallPassages,
   appearanceWriteOptions,
+  coreTokenNumbering,
   type CanvasGlobalsProvider,
   type CanvasInteractionGlobalsProvider,
+  type CoreTokenNumbering,
   type FoundryPrototypeGame,
   type MovementGameProvider,
   type MovementGlobalsProvider,
@@ -47,6 +49,8 @@ export interface TokenAppearanceWiring {
   readonly gameProvider?: TokenAppearanceGameProvider | undefined;
   readonly globals?: TokenAppearanceGlobalsProvider | undefined;
   readonly generation?: (() => number) | undefined;
+  /** How the running core numbers prototype tokens; read from the release and the canvas by default. */
+  readonly numbering?: (() => CoreTokenNumbering) | undefined;
 }
 
 export interface TokenMovementWiring {
@@ -85,7 +89,8 @@ export function createFoundryTokenAppearanceService(wiring: TokenAppearanceWirin
   const writeOptions = (): ReturnType<typeof appearanceWriteOptions> => appearanceWriteOptions(generation());
   const scenes = new FoundrySceneLocator(gameProvider);
   const store = new FoundryTokenStore(gameProvider, writeOptions);
-  const prototypes = new FoundryPrototypeTokens(gameProvider, writeOptions);
+  const numbering = wiring.numbering ?? ((): CoreTokenNumbering => coreTokenNumbering(generation()));
+  const prototypes = new FoundryPrototypeTokens(gameProvider, writeOptions, numbering);
   return new TokenAppearanceService({
     scenes,
     actors: new FoundryActorLocator(gameProvider),

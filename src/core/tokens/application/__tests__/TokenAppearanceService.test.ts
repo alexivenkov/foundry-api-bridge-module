@@ -72,9 +72,10 @@ class FakePrototypes implements PrototypeTokenStore {
   readonly fromPrototype: Array<{ sceneId: string; draft: TokenDraft }> = [];
   readonly updates: PrototypeTokenChanges[] = [];
   createsNothing = false;
+  prototype: PrototypeToken = PROTOTYPE;
 
   findPrototype(actorId: string): PrototypeToken | null {
-    return actorId === 'a1' ? PROTOTYPE : null;
+    return actorId === 'a1' ? this.prototype : null;
   }
   updatePrototype(_actorId: string, changes: PrototypeTokenChanges): Promise<PrototypeToken | null> {
     this.updates.push(changes);
@@ -156,6 +157,49 @@ describe('TokenAppearanceService', () => {
       expect(prototypes.fromPrototype).toEqual([{ sceneId: 'keep', draft: { actorId: 'a1', x: 1, y: 2, hidden: true, sight: undefined } }]);
       expect(result.appearance).toBeNull();
       expect(result.token.name).toBe('Goblin (1)');
+    });
+
+    it('starts the token of a world actor from its prototype when the request leaves it open', async () => {
+      const { service, store, prototypes } = setup();
+
+      const result = await service.createToken({
+        sceneId: 'keep',
+        draft: { actorId: 'a1', x: 1, y: 2 },
+        fromPrototype: undefined,
+        includeAppearance: false
+      });
+
+      expect(store.created).toEqual([]);
+      expect(prototypes.fromPrototype).toEqual([{ sceneId: 'keep', draft: { actorId: 'a1', x: 1, y: 2, sight: undefined } }]);
+      expect(result.token.name).toBe('Goblin (1)');
+    });
+
+    it('creates a bare token, as it always did, for an actor the world does not have', async () => {
+      const { service, store, prototypes } = setup();
+
+      const result = await service.createToken({
+        sceneId: 'keep',
+        draft: { actorId: 'ghost', x: 1, y: 2 },
+        fromPrototype: undefined,
+        includeAppearance: false
+      });
+
+      expect(prototypes.fromPrototype).toEqual([]);
+      expect(store.created).toHaveLength(1);
+      expect(result.token.id).toBe('created');
+    });
+
+    it('checks a light change against the light of the prototype the token starts from', async () => {
+      const { service, prototypes } = setup();
+      prototypes.prototype = { ...PROTOTYPE, light: { ...PROTOTYPE.light, negative: true } };
+      const draft = { actorId: 'a1', x: 0, y: 0, light: { animation: { type: 'magicalGloom' } } };
+
+      await expect(service.createToken({ sceneId: 'keep', draft, fromPrototype: false, includeAppearance: false })).rejects.toThrow(
+        'magicalGloom'
+      );
+      await expect(
+        service.createToken({ sceneId: 'keep', draft, fromPrototype: undefined, includeAppearance: false })
+      ).resolves.toMatchObject({ token: { name: 'Goblin (1)' } });
     });
 
     it('needs a world actor for the prototype, and fails when the core creates nothing', async () => {
